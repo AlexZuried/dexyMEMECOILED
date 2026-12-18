@@ -65,7 +65,7 @@ Run from the `apex-protocol/` directory:
 ```bash
 cd apex-protocol
 pip install -r requirements.txt        # cryptography + pytest
-python -m pytest -q                    # 81 tests
+python -m pytest -q                    # 83 tests
 python scripts/devnet.py               # end-to-end single-batch pipeline
 python scripts/bench.py                # clearing/state/receipt timings
 python scripts/gen_vectors.py          # regenerate conformance vectors

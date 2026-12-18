@@ -114,7 +114,8 @@ class BatchAuctionEngine:
     def __init__(self, batch_window_ms: int = 200,
                  max_intents_per_batch: Optional[int] = None,
                  validator: Optional[IntentValidator] = None,
-                 min_price_fp: int = 1):
+                 min_price_fp: int = 1,
+                 state_root_provider=None):
         if batch_window_ms <= 0:
             raise ValueError("batch_window_ms must be positive")
         if max_intents_per_batch is not None and max_intents_per_batch <= 0:
@@ -125,6 +126,10 @@ class BatchAuctionEngine:
         self.max_intents_per_batch = max_intents_per_batch
         self.validator = validator
         self.min_price_fp = min_price_fp
+        # Optional callable returning the current state root (e.g.
+        # ``lambda: state_manager.state_root``).  When set, Batch.state_root
+        # carries the real state root instead of the engine-local placeholder.
+        self.state_root_provider = state_root_provider
         self.rejected_intents: List[Tuple[int, str]] = []
         self.pending_intents: List[TradingIntent] = []
         self.current_batch_id = 0
@@ -488,7 +493,15 @@ class BatchAuctionEngine:
         return canonical_bytes(payload)
 
     def _get_current_state_root(self) -> bytes:
-        """Placeholder state root (deterministic given engine state)."""
+        """Current state root: provider's root, or a deterministic engine-local root.
+
+        The fallback root commits only to engine-local state (batch id and
+        pending count) and is intended for standalone auction use; production
+        wires ``state_root_provider`` to the ``DeterministicStateManager`` so
+        ``Batch.state_root`` is the real post-previous-batch state root.
+        """
+        if self.state_root_provider is not None:
+            return self.state_root_provider()
         state_data = canonical_bytes({
             'batch_id': self.current_batch_id,
             'pending': len(self.pending_intents),

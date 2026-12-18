@@ -14,7 +14,7 @@ Determinism rules:
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import hashlib
 import zlib
 from collections import OrderedDict
@@ -338,6 +338,25 @@ class DeterministicStateManager:
         computed_root = self.compute_state_root()
         return computed_root == expected_root
 
+    def prune_event_log(self, keep_from_batch: Optional[int] = None) -> int:
+        """Drop deltas that are covered by a retained snapshot.
+
+        Only deltas with ``batch_id <= earliest snapshot height`` are removed
+        (unless ``keep_from_batch`` is supplied), so state can still be
+        reconstructed from the snapshot + remaining deltas.  Returns the number
+        of removed entries.  Opt-in: callers that reconstruct before the
+        earliest snapshot should not prune below that point.
+        """
+        if not self.snapshots:
+            return 0
+        if keep_from_batch is None:
+            keep_from_batch = min(self.snapshots.keys())
+        before = len(self.event_log)
+        self.event_log = [
+            (bid, data) for bid, data in self.event_log if bid >= keep_from_batch
+        ]
+        return before - len(self.event_log)
+
     def verify_state_integrity(self, claimed_root: bytes) -> bool:
         """Verify that claimed state root matches local computation."""
         computed_root = self.compute_state_root()
@@ -379,9 +398,144 @@ class DeterministicStateManager:
             )
 
     def _generate_merkle_proofs(self) -> Dict[str, bytes]:
-        """Generate Merkle proofs for key state elements (placeholder)."""
+        """Merkle inclusion proofs for the first few balance entries."""
+        tree = build_state_tree(self)
         proofs = {}
-        for address in list(self.balances.keys())[:10]:  # Limit for efficiency
-            key = f"balance:{address}"
-            proofs[key] = hashlib.sha256(key.encode()).digest()
+        keys = sorted(
+            balance_leaf_key(addr, asset)
+            for addr, assets in self.balances.items()
+            for asset in assets
+        )
+        for leaf_key in keys[:10]:
+            proofs[leaf_key] = tree.proof(leaf_key)
         return proofs
+
+
+# ---------------------------------------------------------------------------
+# State Merkle tree (sorted-leaf Merkle over canonical state entries)
+# ---------------------------------------------------------------------------
+
+STATE_LEAF_DOMAIN = b"APEX-STATE-LEAF:"
+STATE_NODE_DOMAIN = b"APEX-STATE-NODE:"
+EMPTY_LEAF = hashlib.sha256(STATE_LEAF_DOMAIN + b"EMPTY").digest()
+
+
+def balance_leaf_key(address: str, asset: str = "") -> str:
+    """Canonical leaf key for a balance (or an address's whole balance map)."""
+    return f"balance:{address}" if asset == "" else f"balance:{address}:{asset}"
+
+
+def _leaf_hash(key: str, value) -> bytes:
+    return hashlib.sha256(
+        STATE_LEAF_DOMAIN + canonical_bytes({'k': key, 'v': value})
+    ).digest()
+
+
+def _node_hash(left: bytes, right: bytes) -> bytes:
+    return hashlib.sha256(STATE_NODE_DOMAIN + left + right).digest()
+
+
+class MerkleStateTree:
+    """Sorted-leaf binary Merkle tree over state entries.
+
+    Leaves are ordered by canonical key, so the root is independent of
+    insertion order.  Proofs are O(log n) sibling hashes with an explicit
+    left/right side per level, so verification is deterministic.
+    """
+
+    def __init__(self, leaves: Dict[str, Any]):
+        self._keys = sorted(leaves.keys())
+        self._leaf_hashes = [_leaf_hash(k, leaves[k]) for k in self._keys]
+        self._index = {k: i for i, k in enumerate(self._keys)}
+        self._levels: List[List[bytes]] = [list(self._leaf_hashes)]
+        level = list(self._leaf_hashes)
+        while len(level) > 1:
+            next_level = []
+            for i in range(0, len(level), 2):
+                left = level[i]
+                right = level[i + 1] if i + 1 < len(level) else EMPTY_LEAF
+                next_level.append(_node_hash(left, right))
+            self._levels.append(next_level)
+            level = next_level
+
+    @property
+    def root(self) -> bytes:
+        if not self._levels or not self._levels[-1]:
+            return EMPTY_LEAF
+        return self._levels[-1][0]
+
+    def proof(self, key: str) -> bytes:
+        """Serialized inclusion proof for ``key`` (siblings + sides)."""
+        if key not in self._index:
+            raise KeyError(f"key {key} not in state tree")
+        idx = self._index[key]
+        siblings: List[dict] = []
+        for level in self._levels[:-1]:
+            if idx % 2 == 0:
+                sib_idx = idx + 1
+                sib = level[sib_idx] if sib_idx < len(level) else EMPTY_LEAF
+                siblings.append({'side': 'right', 'hash': sib.hex()})
+            else:
+                siblings.append({'side': 'left', 'hash': level[idx - 1].hex()})
+            idx //= 2
+        return canonical_bytes({
+            'key': key,
+            'siblings': siblings,
+            'root': self.root.hex(),
+        })
+
+    @staticmethod
+    def verify(key: str, value, proof: bytes, expected_root: bytes) -> bool:
+        """Verify a serialized inclusion proof against ``expected_root``."""
+        try:
+            obj = parse_canonical(proof)
+            if obj['key'] != key:
+                return False
+            node = _leaf_hash(key, value)
+            for sib in obj['siblings']:
+                sibling = bytes.fromhex(sib['hash'])
+                if sib['side'] == 'right':
+                    node = _node_hash(node, sibling)
+                elif sib['side'] == 'left':
+                    node = _node_hash(sibling, node)
+                else:
+                    return False
+            return node == bytes.fromhex(obj['root']) == expected_root
+        except (KeyError, ValueError, TypeError):
+            return False
+
+
+def build_state_tree(manager: 'DeterministicStateManager') -> MerkleStateTree:
+    """Build the canonical state Merkle tree for a state manager."""
+    leaves: Dict[str, Any] = {}
+    for address, assets in sorted(manager.balances.items()):
+        for asset, amount in sorted(assets.items()):
+            leaves[balance_leaf_key(address, asset)] = amount
+    for address, nonce in sorted(manager.nonces.items()):
+        leaves[f"nonce:{address}"] = nonce
+    for solver, stake in sorted(manager.solver_stakes.items()):
+        leaves[f"stake:{solver}"] = stake
+    for intent_id in sorted(manager.completed_intents):
+        leaves[f"completed:{intent_id}"] = True
+    return MerkleStateTree(leaves)
+
+
+def verify_state_proof(manager: 'DeterministicStateManager', key: str,
+                       proof: bytes, expected_root: bytes) -> bool:
+    """Verify a proof produced by ``manager._generate_merkle_proofs``."""
+    if key.startswith("balance:"):
+        parts = key.split(":")
+        address = parts[1]
+        if len(parts) > 2:
+            value = manager.get_balance(address, parts[2])
+        else:
+            value = manager.balances.get(address, {})
+    elif key.startswith("nonce:"):
+        value = manager.get_nonce(key.split(":", 1)[1])
+    elif key.startswith("stake:"):
+        value = manager.solver_stakes.get(key.split(":", 1)[1], 0)
+    elif key.startswith("completed:"):
+        value = key.split(":", 1)[1] in manager.completed_intents
+    else:
+        return False
+    return MerkleStateTree.verify(key, value, proof, expected_root)

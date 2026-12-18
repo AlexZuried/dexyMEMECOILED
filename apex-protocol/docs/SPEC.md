@@ -85,6 +85,10 @@ An intents' plaintext (canonical `to_dict()`) is sealed per slot:
 
 ## 5. Batching
 
+`BatchAuctionEngine(state_root_provider=...)` can be wired to
+`lambda: state_manager.state_root` so `Batch.state_root` is the real state
+root; without a provider the engine uses a deterministic engine-local root.
+
 `BatchAuctionEngine.collect_intents(current_time)` emits a batch only at a
 new deterministic slot (`slot = int(current_time // window)` strictly greater
 than the last consumed slot) with pending intents. `Batch.creation_time` is
@@ -185,11 +189,21 @@ new_state_root, nonce_updates`; serialized canonically with sorted keys.
 - `apply_batch` raises `ValueError` if `require_solvency=True` and any
   resulting balance would be negative. `completed_intents_limit` bounds the
   retained completed-intent set (oldest evicted).
+- `prune_event_log()` drops deltas already covered by the earliest retained
+  snapshot (replay from that snapshot onward still verifies).
 - Replay: from the nearest snapshot ≤ target, each delta's
   `previous_state_root` must equal the running root; the final computed root
   must equal the recorded root (`reconstruct_state` returns that result).
 - Snapshots are self-contained zlib-compressed canonical state; loading
   verifies the recomputed root.
+- **State Merkle tree** (`build_state_tree`): sorted-leaf binary Merkle over
+  canonical leaves `balance:<addr>:<asset>`, `nonce:<addr>`, `stake:<solver>`,
+  `completed:<intent_id>`, hashed with domain tags `APEX-STATE-LEAF:` and
+  `APEX-STATE-NODE:`. `snapshot.merkle_proofs` carries inclusion proofs for
+  the first balance leaves; `verify_state_proof(manager, key, proof, root)`
+  verifies a proof against the root. The Merkle root is exposed separately
+  from `state_root` (the canonical JSON hash) so light clients can verify one
+  balance without downloading the full state.
 
 ## 9. Receipts and proofs
 

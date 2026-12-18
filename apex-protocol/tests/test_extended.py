@@ -563,6 +563,60 @@ class TestHardeningLimits(unittest.TestCase):
         # cannot coerce them
         self.assertIn("3", strict.completed_intents)
 
+    def test_event_log_pruning_keeps_reconstruction_working(self):
+        # 23 batches with snapshots every 2 -> 12 snapshots, only last 10 kept
+        # so the earliest retained snapshot is height 4.
+        state = DeterministicStateManager(snapshot_interval=2)
+        for i in range(23):
+            state.apply_batch(i, {f"0x{i}": {"ETH": 10 * (i + 1)}}, [i], {})
+        expected_root = state.state_root
+        earliest_snapshot = min(state.snapshots.keys())
+        self.assertEqual(earliest_snapshot, 4)
+        removed = state.prune_event_log()
+        self.assertGreater(removed, 0)
+        self.assertTrue(all(bid >= earliest_snapshot for bid, _ in state.event_log))
+        # Still reconstructible to the latest height from the retained snapshot
+        self.assertTrue(state.reconstruct_state(22))
+        self.assertEqual(state.state_root, expected_root)
+        # ...and to an intermediate height using snapshot 20 + delta 21
+        self.assertTrue(state.reconstruct_state(21))
+        self.assertEqual(state.current_batch_id, 21)
+        # Pruning with no snapshots is a no-op
+        fresh = DeterministicStateManager(snapshot_interval=100)
+        fresh.apply_batch(0, {"0x1": {"ETH": 1}}, [], {})
+        self.assertEqual(fresh.prune_event_log(), 0)
+
+    def test_state_merkle_proofs_and_batch_state_root_provider(self):
+        from apex_protocol.core.state.state_manager import (
+            build_state_tree, verify_state_proof,
+        )
+        state = DeterministicStateManager()
+        state.apply_batch(1, {"0x1": {"ETH": 10, "USDC": 5}, "0x2": {"ETH": 2}},
+                          [1], {})
+        state.apply_batch(2, {"0x3": {"ETH": 7}}, [2], {})
+        root = build_state_tree(state).root
+        proofs = state._generate_merkle_proofs()
+        self.assertTrue(proofs)
+        for key, proof in proofs.items():
+            self.assertTrue(verify_state_proof(state, key, proof, root))
+        # tampered proof fails
+        key, proof = next(iter(proofs.items()))
+        bad = bytes([proof[0] ^ 1]) + proof[1:]
+        self.assertFalse(verify_state_proof(state, key, bad, root))
+
+        # Batch caries the provider's real state root
+        engine = BatchAuctionEngine(
+            batch_window_ms=200,
+            state_root_provider=lambda: state.state_root,
+        )
+        key_pair, addr = generate_keypair()
+        engine.add_intent(make_intent(key_pair, addr, ActionType.BUY,
+                                      TWO_THOUSAND_USDC, ONE_ETH, nonce=1))
+        engine.add_intent(make_intent(key_pair, addr, ActionType.SELL, ONE_ETH,
+                                      PRICE_1900_FP, nonce=2))
+        batch = engine.collect_intents(1000.0)
+        self.assertEqual(batch.state_root, state.state_root)
+
     def test_min_price_floor_blocks_dust_clearing(self):
         engine = BatchAuctionEngine(batch_window_ms=200,
                                     min_price_fp=1000 * 10**6)
