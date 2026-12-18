@@ -1,0 +1,44 @@
+{
+  "buy": {
+    "canonical": "{\"action\":\"BUY\",\"amount_in\":2000000000,\"asset_pair\":[\"ETH\",\"USDC\"],\"deadline\":1000000000,\"intent_id\":1,\"min_amount_out\":1000000000000000000,\"nonce\":1,\"priority\":false,\"signature\":\"\",\"stake_deposit\":100,\"trader\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "hash": "9f94522cc3a88ab119119176c0cf75c2af0ab221fa81addd85f9f10925bedfae",
+    "intent": {
+      "action": "BUY",
+      "amount_in": 2000000000,
+      "asset_pair": [
+        "ETH",
+        "USDC"
+      ],
+      "deadline": 1000000000,
+      "intent_id": 1,
+      "min_amount_out": 1000000000000000000,
+      "nonce": 1,
+      "priority": false,
+      "signature": "",
+      "stake_deposit": 100,
+      "trader": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "limit_price_fp": 2000000000
+  },
+  "sell": {
+    "canonical": "{\"action\":\"SELL\",\"amount_in\":1000000000000000000,\"asset_pair\":[\"ETH\",\"USDC\"],\"deadline\":1000000000,\"intent_id\":2,\"min_amount_out\":1900000000,\"nonce\":2,\"priority\":false,\"signature\":\"\",\"stake_deposit\":100,\"trader\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
+    "hash": "82c4aa18131b678b0b7d855b6a324d39b40bd8bf626c79fcb3a15ce3944811d3",
+    "intent": {
+      "action": "SELL",
+      "amount_in": 1000000000000000000,
+      "asset_pair": [
+        "ETH",
+        "USDC"
+      ],
+      "deadline": 1000000000,
+      "intent_id": 2,
+      "min_amount_out": 1900000000,
+      "nonce": 2,
+      "priority": false,
+      "signature": "",
+      "stake_deposit": 100,
+      "trader": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "limit_price_fp": 1900000000
+  }
+}

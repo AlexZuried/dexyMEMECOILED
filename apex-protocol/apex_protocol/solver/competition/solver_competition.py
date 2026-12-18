@@ -11,7 +11,7 @@ in the direction favourable to traders:
 """
 
 from dataclasses import dataclass, field
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Tuple
 import hashlib
 import logging
 import math
@@ -20,6 +20,7 @@ from ...core.intent.intent import IntentCommitment, ActionType
 from ...core.batch.auction import Batch
 from ...core.encoding import canonical_bytes
 from ...utils.crypto import verify as _verify_signature
+from .vcg import VCGCommitment, VCGOutcome, VCGAuction
 
 logger = logging.getLogger("apex.solver_competition")
 
@@ -145,6 +146,12 @@ class SolverCompetition:
         self.solver_stakes: Dict[str, int] = {}  # solver -> total stake
         self.auctions: Dict[int, SolverAuction] = {}
         self.price_improvement_history: List[float] = []
+        self.epoch_surplus: Dict[int, Dict[str, int]] = {}
+        self.epoch_counter: int = 0
+        self.rotation_history: List[str] = []
+        self._win_counts: Dict[str, int] = {}
+        self._vcg_auctions: Dict[int, VCGAuction] = {}
+        self.surplus_anomaly_alerts: List[str] = []
 
     def request_solver_bids(self, batch: Batch) -> SolverAuction:
         """Create auction for batch execution."""
@@ -220,13 +227,15 @@ class SolverCompetition:
 
         scored_bids.sort(key=lambda x: (-x[0], x[1].solver))
 
+        # Anti-monopoly: rotate among top bidders using cumulative surplus
+        # history, so rotation depends on observed performance rather than a
+        # predictable batch_id modulo (which could be gamed).
         top_score = scored_bids[0][0]
         eligible_bids = [
             bid for score, bid in scored_bids
             if score >= top_score * 0.95 or score == top_score
         ]
-        winner_idx = batch_id % len(eligible_bids)
-        winner = eligible_bids[winner_idx]
+        winner = self._rotate_by_history(eligible_bids)
 
         auction.winner = winner.solver
         auction.status = "FINALIZED"
@@ -290,6 +299,91 @@ class SolverCompetition:
             logger.warning("Duplicate identical bids detected (possible copy-trading)")
             return True
         return False
+
+
+    def _rotate_by_history(self, eligible: List[SolverBid]) -> SolverBid:
+        """Pick the eligible solver with the lowest cumulative epoch surplus.
+
+        Deterministic and unpredictable to outsiders ahead of the epoch, since
+        it depends on past outcomes.  Ties fall back to solver address.
+        """
+        if not eligible:
+            raise ValueError("no eligible bids")
+        epoch = self.epoch_surplus.setdefault(self.epoch_counter, {})
+
+        def key(bid: SolverBid):
+            return (
+                epoch.get(bid.solver, 0),          # lowest cumulative surplus
+                self._win_counts.get(bid.solver, 0),  # fewest wins so far
+                bid.solver,                        # deterministic tie-break
+            )
+
+        winner = min(eligible, key=key)
+        self._win_counts[winner.solver] = self._win_counts.get(winner.solver, 0) + 1
+        self.rotation_history.append(winner.solver)
+        return winner
+
+    # ---------------- VCG auction surface ----------------
+
+    def open_vcg_auction(self, batch_id: int, min_solvers: Optional[int] = None) -> VCGAuction:
+        auction = VCGAuction(batch_id, min_solvers or self.min_solvers)
+        self._vcg_auctions[batch_id] = auction
+        return auction
+
+    def submit_vcg_bid(self, bid: VCGCommitment) -> Optional[str]:
+        auction = self._vcg_auctions.get(bid.batch_id)
+        if auction is None:
+            return "no vcg auction for batch"
+        stake = self.solver_stakes.get(bid.solver, 0)
+        if stake <= 0:
+            return "unregistered solver"
+        if bid.bond > stake or bid.bond < MIN_SOLVER_BOND:
+            return "bond out of range"
+        return auction.submit(bid)
+
+    def clear_vcg_auction(self, batch_id: int) -> Optional[VCGOutcome]:
+        auction = self._vcg_auctions.get(batch_id)
+        if auction is None:
+            return None
+        return auction.clear()
+
+    # ---------------- epoch surplus caps + surplus anomaly monitor ----------------
+
+    def record_epoch_surplus(self, solver: str, surplus_fp: int) -> None:
+        """Record realized solver surplus for the current epoch."""
+        epoch = self.epoch_surplus.setdefault(self.epoch_counter, {})
+        epoch[solver] = epoch.get(solver, 0) + max(0, surplus_fp)
+        self._check_surplus_anomaly()
+
+    def advance_epoch(self) -> int:
+        """Close the current epoch (resets per-epoch caps); returns new epoch id."""
+        self.epoch_counter += 1
+        self.epoch_surplus.setdefault(self.epoch_counter, {})
+        return self.epoch_counter
+
+    def within_epoch_cap(self, solver: str, cap_fp: int) -> bool:
+        """True if solver's cumulative surplus is within the epoch cap."""
+        epoch = self.epoch_surplus.get(self.epoch_counter, {})
+        return epoch.get(solver, 0) <= cap_fp
+
+    def _check_surplus_anomaly(self) -> None:
+        """Emit a signed-style alert if one solver dominates an epoch's surplus.
+
+        Observation-only: this never silently penalizes a solver.  It replaces
+        the old variance-based cartel heuristic that flagged honest convergence.
+        """
+        epoch = self.epoch_surplus.get(self.epoch_counter, {})
+        total = sum(epoch.values())
+        if total <= 0 or len(epoch) < 2:
+            return
+        top_solver, top_surplus = max(epoch.items(), key=lambda kv: kv[1])
+        share = top_surplus / total
+        if share > 0.9:
+            alert = (f"epoch {self.epoch_counter}: solver {top_solver} holds "
+                     f"{share:.0%} of surplus")
+            if alert not in self.surplus_anomaly_alerts:
+                self.surplus_anomaly_alerts.append(alert)
+                logger.warning(alert)
 
     def update_solver_performance(self, solver: str, success: bool,
                                   slashed_amount: int = 0,

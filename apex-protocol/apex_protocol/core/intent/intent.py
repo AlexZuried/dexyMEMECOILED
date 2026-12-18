@@ -48,6 +48,7 @@ class TradingIntent:
     stake_deposit: int  # Anti-spam stake deposit
     signature: str  # Hex Ed25519 signature over signing_payload()
     nonce: int = 0  # Monotonic per trader, for replay prevention
+    priority: bool = False  # Liquidation / backstop intents get priority routing
 
     def __post_init__(self):
         """Structural validation (independent of wall-clock time)."""
@@ -90,6 +91,7 @@ class TradingIntent:
             'stake_deposit': self.stake_deposit,
             'signature': self.signature,
             'nonce': self.nonce,
+            'priority': self.priority,
         }
 
     @classmethod
@@ -106,6 +108,7 @@ class TradingIntent:
             stake_deposit=data['stake_deposit'],
             signature=data['signature'],
             nonce=data.get('nonce', 0),
+            priority=bool(data.get('priority', False)),
         )
 
 

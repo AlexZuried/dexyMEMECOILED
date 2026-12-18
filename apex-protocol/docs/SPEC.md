@@ -1,0 +1,187 @@
+# APEX Protocol Specification (Normative)
+
+Version: 0.2 (reference implementation: `apex-protocol/apex_protocol`)
+
+This document is the source of truth for encodings, slot derivation, clearing,
+state transitions, receipts, and error behaviour. Any implementation claiming
+compatibility MUST reproduce the test vectors in `tests/vectors/`.
+
+## 1. Conventions
+
+- `asset_pair` is `(base, quote)`, e.g. `("ETH", "USDC")`.
+- All amounts are integers in the smallest unit of their asset.
+- Prices are integer fixed-point: `price_fp = quote_per_base * PRICE_SCALE`
+  where `PRICE_SCALE = 10**18`.
+- Canonical encoding: deterministic JSON (`sort_keys=true`, compact separators,
+  ASCII, `allow_nan=false`). Every hash, signature, delta, snapshot, and state
+  root uses `canonical_bytes` (`apex_protocol/core/encoding.py`).
+- No floating-point values appear in hashed, signed, or persisted data.
+- Consensus functions take consensus time explicitly; wall-clock `time.time()`
+  MUST NOT enter hashing, batching, or state.
+
+## 2. Trading intents
+
+Fields (all required except `nonce` default 0 and `priority` default false):
+`trader, intent_id, action, asset_pair, amount_in, min_amount_out, deadline,
+stake_deposit, signature, nonce, priority`.
+
+- `action ∈ {BUY, SELL, LIQUIDATE}`.
+- Structural validation (constructor): `len(asset_pair) == 2`, `amount_in > 0`,
+  `min_amount_out > 0`, `stake_deposit > 0`, `nonce >= 0`. Expiry is NOT a
+  structural check (historical intents must deserialize for replay).
+- BUY: `amount_in` is quote spent; `min_amount_out` is base received.
+  Limit price: `amount_in * PRICE_SCALE // min_amount_out` (floor).
+- SELL: `amount_in` is base sold; `min_amount_out` is quote received.
+  Limit price: `ceil(min_amount_out * PRICE_SCALE / amount_in)`.
+- `signing_payload()` = canonical encoding of `to_dict()` minus `signature`.
+- Signature = hex Ed25519 over `signing_payload()` by the trader key.
+  `trader` is the lowercase hex Ed25519 public key (32 bytes).
+- `hash()` = SHA-256 of canonical `to_dict()`.
+
+### 2.1 Validation (`IntentValidator`)
+
+Validation is pure; `validate_and_mark` consumes the nonce atomically.
+Fail in this order: expiry (`deadline < current_time`), nonce replay
+(`nonce <= last_nonce[trader]` when set), stake (`stake_deposit < required`),
+signature. `required_stake = int(base * max(0.1, 1 - rep*0.5) *
+(1 + load*2) * (1 + min(amount_in/1e6, 10)*0.1))` with `load ∈ [0,1]`.
+
+Nonce state is a strictly increasing per-trader high-water mark (O(1) memory;
+there is no pruning window and therefore no replay after overflow).
+
+## 3. Slots and L1 anchoring
+
+A `SlotContext(l1_height, l1_hash, l1_timestamp, window_ms)` defines a slot.
+
+- `slot_id = int.from_bytes(sha256("APEX-SLOT:" + l1_hash.lower() + ":" +
+  l1_height)[:8], "big")`.
+- `slot_time = l1_timestamp` is the consensus time passed to the auction.
+- Committee seed = first 8 bytes of
+  `sha256(canonical({domain:"APEX-COMMITTEE", epoch: l1_height // epoch_size,
+  l1_hash}))`.
+- No leader election exists in APEX; ordering and DA are inherited from the L1.
+  If a slot's DA root is withheld, anyone may post the batch root + proof to
+  L1.
+
+## 4. Encryption envelopes
+
+An intents' plaintext (canonical `to_dict()`) is sealed per slot:
+
+- `key = sha256(slot_secret || nonce || slot_id_be8)`; ciphertext is XOR with a
+  SHA-256 counter-mode keystream. (Reference primitive; deployments replace
+  it with Shamir-shared keys over the same envelope interface.)
+- `commitment = sha256(plaintext)`.
+- `EncryptedIntentEnvelope = {slot_id, commitment, ciphertext, nonce}`.
+- Decryption requires `threshold` committee shares; a share is bound to
+  `(member_address, secret, slot_id)`. Opening verifies the commitment.
+- Publication ordering: envelopes are gossiped during the slot; shares are
+  released only after the slot closes.
+
+## 5. Batching
+
+`BatchAuctionEngine.collect_intents(current_time)` emits a batch only at a
+new deterministic slot (`slot = int(current_time // window)` strictly greater
+than the last consumed slot) with pending intents. `Batch.creation_time` is
+the slot boundary `slot * window`. `Batch.intents` is sorted by
+`(-stake_deposit, deadline, intent.hash())`. `Batch.hash()` is SHA-256 of
+canonical `{batch_id, creation_time_fp (ms), state_root, intent_hashes}`.
+
+## 6. Clearing
+
+For each asset pair, with BUY limits descending and SELL limits ascending
+(ties by intent hash):
+
+1. Candidate prices = distinct limit prices in the book.
+2. For each candidate `P`: demand = Σ base capacity of buys with limit ≥ P,
+   where capacity = `min(min_amount_out, floor(amount_in * SCALE / P))`;
+   supply = Σ `amount_in` of sells with limit ≤ P. Score =
+   `(-min(demand, supply), |demand - supply|, P)`; pick the minimum score.
+   If no candidate has positive volume, the book does not cross and all
+   intents are unmatched.
+3. Matched base volume `V = min(demand, supply)`. Allocate fills by price
+   priority up to `V` on each side.
+4. Uniform price `P` applies to all executions. Seller credits are
+   `floor(fill * P / SCALE)`; the quote total is the sum of credits. Buyer
+   debits split that exact total proportionally to base fill by largest
+   remainder (`_distribute`), so `sum(debits) == sum(credits)` and each debit
+   ≤ `ceil(fill * P / SCALE)`.
+5. Balance changes: BUY `+base, -quote`; SELL `-base, +quote`. For every asset,
+   the sum of deltas across all participants is zero.
+
+`ClearingResult` fields: `batch_id, executions, clearing_prices_fp,
+unmatched_intents, total_base_volume, total_quote_volume, state_delta,
+balance_changes`.
+
+Liquidation intents (`action=LIQUIDATE`) are ordinary intents in the sell book;
+priority liquidation intents carry `priority=true`. If no solver bids within
+`backstop_slots`, a deterministic backstop intent is emitted at a Dutch floor
+price (`start * (1 - decay_bps * elapsed / 10000)`, clamped to ≥ 1).
+
+## 7. Solver competition
+
+Two surfaces exist:
+
+### 7.1 Weighted scoring (legacy, deterministic)
+`SolverBid` must carry a valid Ed25519 signature from a registered solver,
+`MIN_SOLVER_BOND ≤ performance_bond ≤ stake`, unique per auction, bid before
+deadline while OPEN. `select_winning_bid(batch_id, now, baseline_prices)`
+requires at least `minimum_solvers` bids, scores 60% direction-aware price
+improvement (BUY: `(baseline - committed)/baseline`; SELL:
+`(committed - baseline)/baseline`, clamped to [0,1]; no baseline ⇒ 0),
+30% normalized bond (`min(1, bond / (10*MIN_SOLVER_BOND))`), 10% historical
+performance at `now`; ties by solver address; bids within 5% of the top score
+rotate by cumulative epoch surplus then fewest wins then address. Finalized
+auctions cannot be re-awarded.
+
+### 7.2 VCG auction (preferred)
+`VCGCommitment = {solver, batch_id, claimed_surplus_fp, fee_fp, bond,
+signature, timestamp}` signed over canonical payload. Net surplus =
+`claimed_surplus_fp - fee_fp ≥ 0`. Clear requires `min_solvers` bids; winner =
+max net surplus (tie by address); winner pays the second-best net surplus
+(`clearing_net_surplus_fp`), retaining `winner_profit_fp`.
+
+## 8. State
+
+`DeterministicStateManager` applies batches in strictly increasing order
+(`StateOrderError` otherwise). `StateDelta` includes `batch_id, timestamp,
+balance_changes, intent_completions, solver_stake_updates, previous_state_root,
+new_state_root, nonce_updates`; serialized canonically with sorted keys.
+
+- `state_root = sha256(canonical({balances (sorted), nonces (sorted),
+  solver_stakes (sorted), completed_intents (sorted), batch_id}))`.
+- Replay: from the nearest snapshot ≤ target, each delta's
+  `previous_state_root` must equal the running root; the final computed root
+  must equal the recorded root (`reconstruct_state` returns that result).
+- Snapshots are self-contained zlib-compressed canonical state; loading
+  verifies the recomputed root.
+
+## 9. Receipts and proofs
+
+- `ClearingReceipt = {batch_id, clearing_prices_fp, total_base_volume,
+  total_quote_volume, state_root, clearing_hash = sha256(state_delta), solver}`.
+- `IntentReceipt` adds per-intent fill, quote, solver, state_root,
+  clearing_hash; `digest() = sha256(canonical to_dict())`.
+- `verify_receipt(receipt, result, intents_by_id, expected_state_root)` checks:
+  batch id, price map, clearing hash, state root (if provided), uniform price
+  per execution, limit compliance per intent, base conservation per pair, quote
+  conservation per pair. Any violation ⇒ `valid=false` with error strings.
+- `IntentReceipt` verification checks linkage to the clearing receipt and the
+  underlying execution.
+
+## 10. Netting
+
+`netting_graph(executions)` returns per-address per-asset non-zero net deltas.
+`residual_exposure(netting)` gives per-asset sums; all zero ⇒ fully netted
+(no external liquidity required).
+
+## 11. Error behaviour
+
+| Condition | Behaviour |
+|---|---|
+| Invalid structural intent | `ValueError` |
+| Expired / replayed / under-staked / bad-signature intent | `IntentValidationResult(valid=False, error_message=...)` |
+| Out-of-order or duplicate batch | `StateOrderError` |
+| Snapshot payload/root mismatch | Exception (`zlib.error` / `StateOrderError`) |
+| Wrong-slot or under-threshold decryption | `ValueError` / `PermissionError` |
+| Bid with bad signature, duplicate solver, wrong batch, bad bond | rejected (`False` / error string) |
+| Auction with fewer than `min_solvers` bids | no winner (`None` / reason string) |

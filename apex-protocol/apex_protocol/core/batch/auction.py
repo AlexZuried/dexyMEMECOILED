@@ -175,6 +175,7 @@ class BatchAuctionEngine:
             if intent.action == ActionType.BUY:
                 book['buys'].append((limit_price_fp(intent), intent))
             else:
+                # SELL and prioritized LIQUIDATE intents supply the sell side.
                 book['sells'].append((limit_price_fp(intent), intent))
 
         clearing_prices_fp: Dict[tuple, int] = {}
