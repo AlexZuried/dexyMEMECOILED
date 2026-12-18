@@ -2,7 +2,17 @@
 
 ## Overview
 
-APEX is a production-grade decentralized exchange (DEX) architecture achieving ~zero protocol cost through radical externalization of all operational responsibilities to profit-seeking actors.
+APEX is a decentralized exchange (DEX) architecture designed to achieve
+~zero protocol cost by externalizing operational responsibilities to
+profit-seeking actors (solvers, relayers, watchers).
+
+> **Implementation status**: the core matching, state, intent, and solver
+> competition libraries are implemented and tested (see
+> [CONTRIBUTING.md](docs/CONTRIBUTING.md) for the exact component matrix).
+> The P2P gossip/relayer network, watcher/challenge system, settlement
+> contracts, and node runners are **stubs** and are not production-ready.
+> See [DESIGN_BRIEF.md](docs/DESIGN_BRIEF.md) for the full target design and
+> [ARCHITECTURE.md](docs/ARCHITECTURE.md) for the current architecture.
 
 ## Core Principles
 
@@ -26,68 +36,87 @@ APEX is a production-grade decentralized exchange (DEX) architecture achieving ~
 
 ## Directory Structure
 
-- `contracts/` - Smart contracts for settlement and disputes
-- `core/` - Core protocol logic
-  - `batch/` - Batch auction engine
-  - `matching/` - Order matching algorithms
-  - `state/` - Deterministic state management
-  - `intent/` - Intent structures and validation
-- `network/` - P2P networking layer
-  - `gossip/` - Intent gossip protocol
-  - `relayer/` - Relay network implementation
-- `solver/` - Solver implementations
-  - `engine/` - Execution engine
-  - `competition/` - Solver competition logic
-  - `liquidation/` - Liquidation engine
-- `watcher/` - Fraud detection and monitoring
-  - `challenge/` - Challenge system
-  - `monitoring/` - System monitoring
-- `utils/` - Utility functions
+- `apex_protocol/` - Python package (import as `apex_protocol.*`)
+  - `core/intent/` - Signed intents, validation, stake + replay protection
+  - `core/batch/` - Deterministic batch auction engine (uniform price clearing)
+  - `core/state/` - Deterministic event-sourced state, snapshots, replay
+  - `core/encoding.py` - Canonical encoding + fixed-point price conventions
+  - `core/matching/` - Stub (matching currently lives in `core/batch/`)
+  - `network/gossip/`, `network/relayer/` - Stubs (not implemented)
+  - `solver/competition/` - Signed solver bids, scoring, anti-monopoly rotation
+  - `solver/engine/`, `solver/liquidation/` - Stubs (not implemented)
+  - `watcher/challenge/`, `watcher/monitoring/` - Stubs (not implemented)
+  - `utils/crypto.py` - Ed25519 signature helpers
+- `contracts/` - Smart contracts for settlement and disputes (not present yet)
+- `scripts/` - Node runners (`run_solver.py`, `run_relayer.py`) — currently
+  logging/loop stubs; the core loops are not wired to a P2P network.
 - `tests/` - Test suite
-- `docs/` - Documentation
-- `scripts/` - Deployment and utility scripts
+- `docs/` - Architecture, design brief, contributing guide
+
+## Getting Started
+
+### Prerequisites
+
+- Python 3.9+ (CI uses 3.11)
+- Node.js 18+ (for frontend, future)
+- Rust (optional, for performance-critical components, future)
+
+### Installation
+
+Run these commands from the `apex-protocol/` directory:
+
+```bash
+cd apex-protocol
+
+# Install dependencies
+pip install -r requirements.txt
+# or install the package in editable mode with dev extras:
+pip install -e ".[dev]"
+
+# Run tests
+python -m pytest -q
+
+# Start a solver node (stub loop; --address is required)
+python scripts/run_solver.py --address 0xYOUR_SOLVER_ADDRESS
+
+# Start a relayer node (stub loop; --id is required)
+python scripts/run_relayer.py --id relayer-1
+```
 
 ## Key Features
 
 ### Intent-Based Trading
 Traders express *what* they want, not *how* to execute. Solvers compete to provide best execution.
+Intents are Ed25519-signed and bound to a strictly increasing per-trader nonce.
 
 ### Batch Auctions
-Deterministic batching (100-500ms windows) with uniform price clearing for fairness and MEV resistance.
+Deterministic batching at slot boundaries (`batch_window_ms`, default 200ms) using a
+consensus timestamp. Uniform price clearing in integer fixed-point arithmetic
+(`PRICE_SCALE = 10**18`), conserving quote value between buyers and sellers.
 
 ### Solver Competition
-Multiple solvers compete on price improvement, stake, and historical performance.
+Multiple solvers submit signed bids with price-improvement commitments and a
+performance bond. Selection requires `min_solvers` bids and rotates among top
+bidders deterministically to prevent monopolies.
 
-### Challenge-Based Security
-Watchers monitor settlements and can challenge fraudulent executions with economic incentives.
+### Challenge-Based Security (design; not implemented)
+Watchers are intended to monitor settlements and challenge fraudulent executions
+with economic incentives. The challenge system is a stub.
 
 ### Zero Database State
-State = snapshot + deterministic deltas. Fully reconstructible from event logs.
+State = snapshot + deterministic deltas. Fully reconstructible from event logs;
+snapshots are self-contained and verified against their state root on load.
 
-## Getting Started
+## Conventions
 
-### Prerequisites
-- Python 3.9+
-- Node.js 18+ (for frontend)
-- Rust (optional, for performance-critical components)
+- `asset_pair` is `(base, quote)`; all amounts are integer smallest units.
+- Prices are integer fixed-point `quote/base * 10**18`.
+- BUY: `amount_in` is quote spent, `min_amount_out` is base received.
+- SELL: `amount_in` is base sold, `min_amount_out` is quote received.
+- Consensus functions take consensus time (`current_time`/`now`) as a parameter;
+  wall-clock `time.time()` must not enter hashing, batching, or state.
 
-### Installation
-
-```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Run tests
-python -m pytest tests/
-
-# Start a solver node
-python scripts/run_solver.py
-
-# Start a relayer node
-python scripts/run_relayer.py
-```
-
-## Incentive Model
+## Incentive Model (design)
 
 ### Solvers Earn Through:
 - Trading fee share (70% of 0.04% protocol fee)
@@ -108,10 +137,11 @@ python scripts/run_relayer.py
 
 ## Anti-Abuse Mechanisms
 
-- **Stake-based spam prevention**: Dynamic stake requirements based on reputation
-- **Slashing conditions**: Explicit penalties for misbehavior
-- **Replay attack prevention**: Nonce tracking and message deduplication
-- **Griefing resistance**: High bonds for challenges, automatic compensation
+- **Signature verification**: Ed25519 over canonical intent/bid payloads
+- **Stake-based spam prevention**: dynamic stake requirements based on reputation
+- **Replay prevention**: strictly increasing per-trader nonces (no pruning window)
+- **Solver bonds**: minimum bond required to bid; slashable stake
+- **Griefing resistance (design)**: high bonds for challenges, automatic compensation
 
 ## Trade-offs
 
@@ -119,12 +149,12 @@ python scripts/run_relayer.py
 |-----------|----------|---------------|
 | Latency vs Fairness | 200ms batch windows | Prevents latency arbitrage, ensures geographic fairness |
 | Complexity vs Decentralization | Complex solver requirements | Necessary for professional execution, still permissionless |
-| Challenge Window vs Finality | 5-minute window | Critical for security, most trades don't need instant finality |
+| Challenge Window vs Finality | 5-minute window (design) | Critical for security, most trades don't need instant finality |
 | State Reconstruction vs Query Speed | No database | Eliminates single point of failure, snapshots provide fast access |
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).
 
 ## Contributing
 

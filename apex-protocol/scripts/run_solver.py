@@ -53,13 +53,16 @@ class SolverNode:
             self.stop()
     
     def _run_cycle(self):
-        """Single solver cycle."""
-        # In production, this would:
-        # 1. Listen for new batches from P2P network
-        # 2. Compute optimal execution strategy
-        # 3. Submit bid with price improvements
-        # 4. If selected, execute batch and settle
-        pass
+        """Single solver cycle.
+
+        STUB: no P2P network or solver engine is implemented yet.  In
+        production this would:
+        1. Listen for new batches from the P2P network
+        2. Compute optimal execution strategy
+        3. Submit bid with price improvements
+        4. If selected, execute batch and settle
+        """
+        return None
     
     def stop(self):
         """Stop the solver node."""

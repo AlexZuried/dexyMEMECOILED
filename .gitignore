@@ -1,4 +1,3 @@
-```
 # Python
 __pycache__/
 *.py[cod]
@@ -23,6 +22,8 @@ wheels/
 
 # Testing
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 .coverage.*
@@ -46,4 +47,3 @@ ENV/
 # System
 .DS_Store
 Thumbs.db
-```

@@ -1,17 +1,10 @@
 # APEX Protocol Dependencies
+#
+# Runtime code currently uses only the Python standard library plus Ed25519
+# signature primitives from `cryptography`.
 
-# Cryptography
+# Cryptography (intent and bid signature verification)
 cryptography>=41.0.0
-
-# P2P networking (libp2p implementation)
-libp2p>=0.2.0
-
-# Serialization
-protobuf>=4.24.0
-msgpack>=1.0.5
-
-# Compression for state snapshots
-brotli>=1.1.0
 
 # Testing
 pytest>=7.4.0
@@ -21,7 +14,3 @@ pytest-asyncio>=0.21.0
 black>=23.0.0
 flake8>=6.1.0
 mypy>=1.5.0
-
-# Utilities
-python-dotenv>=1.0.0
-typing-extensions>=4.8.0
