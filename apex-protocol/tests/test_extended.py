@@ -31,6 +31,7 @@ from apex_protocol.core.state.state_manager import DeterministicStateManager
 from apex_protocol.network.encryption.threshold import (
     CommitteeMember,
     ThresholdCommittee,
+    deal_slot_secret,
     make_committee,
     open_intent,
     seal_intent,
@@ -83,14 +84,15 @@ class TestSlotContext(unittest.TestCase):
 class TestThresholdEncryption(unittest.TestCase):
     def setUp(self):
         self.slot_id = 12345
-        self.committee, self.members = make_committee(self.slot_id)
+        self.committee, self.members, self.slot_secret = deal_slot_secret(
+            self.slot_id, 5, 3)
 
     def test_threshold_decrypt_and_commitment(self):
         key, address = generate_keypair()
         intent = make_intent(key, address, ActionType.BUY, TWO_THOUSAND_USDC, ONE_ETH)
         payload = canonical_bytes(intent.to_dict())
-        slot_secret = self.committee.slot_secret
-        sealed = seal_intent(payload, self.slot_id, slot_secret)
+        slot_secret = self.slot_secret
+        sealed = seal_intent(payload, self.slot_id, slot_secret, nonce=b"n" * 16)
 
         # Opening with the correct secret works and matches the commitment
         self.assertEqual(open_intent(sealed, self.slot_id, slot_secret), payload)
@@ -106,7 +108,8 @@ class TestThresholdEncryption(unittest.TestCase):
 
     def test_wrong_secret_fails_commitment(self):
         payload = b'{"hello":"world"}'
-        sealed = seal_intent(payload, self.slot_id, b"secret-one-00000000000000000000000")
+        sealed = seal_intent(payload, self.slot_id,
+                             b"secret-one-00000000000000000000000", nonce=b"n" * 16)
         with self.assertRaises(ValueError):
             open_intent(sealed, self.slot_id, b"secret-two-00000000000000000000000")
         self.committee.release_all()
@@ -116,9 +119,24 @@ class TestThresholdEncryption(unittest.TestCase):
     def test_share_binding_and_unknown_member(self):
         self.assertIsNone(self.committee.release_share("unknown-member"))
         member = self.members[0]
-        share1 = self.committee._share_for(member)
-        other_slot = ThresholdCommittee(self.members, 2, self.slot_id + 1)
-        self.assertNotEqual(share1, other_slot._share_for(member))
+        share = self.committee.release_share(member.address)
+        self.assertEqual(share, (member.x, member.share))
+        with self.assertRaises(PermissionError):
+            self.committee.reconstruct_secret()
+
+    def test_any_threshold_subset_reconstructs_same_secret(self):
+        from apex_protocol.network.encryption.threshold import _lagrange_at_zero
+        for subset in (self.members[:3], self.members[1:4], self.members[2:]):
+            self.assertEqual(
+                _lagrange_at_zero([(m.x, m.share) for m in subset]).to_bytes(32, "big"),
+                self.slot_secret,
+            )
+
+    def test_insufficient_shares_cannot_guess_secret(self):
+        from apex_protocol.network.encryption.threshold import _lagrange_at_zero
+        m = self.members
+        partial = _lagrange_at_zero([(m[0].x, m[0].share), (m[1].x, m[1].share)])
+        self.assertNotEqual(partial.to_bytes(32, "big"), self.slot_secret)
 
     def test_envelope_roundtrip(self):
         key, address = generate_keypair()
@@ -226,10 +244,11 @@ class TestClearingProofAndReceipts(unittest.TestCase):
                                  expected_state_root=delta.new_state_root)
         self.assertTrue(outcome.valid, outcome.errors)
 
-        # Tamper clearing price -> limit compliance and receipt mismatch errors
+        # Tamper clearing price -> receipt mismatch errors
+        tampered_price = self.result.clearing_prices_fp[BASE] + PRICE_SCALE
         bad = type(receipt)(
             batch_id=receipt.batch_id,
-            clearing_prices_fp={BASE: 1950 * 10**6},
+            clearing_prices_fp={BASE: tampered_price},
             total_base_volume=receipt.total_base_volume,
             total_quote_volume=receipt.total_quote_volume,
             state_root=b"\x00" * 32,
@@ -259,6 +278,17 @@ class TestClearingProofAndReceipts(unittest.TestCase):
         solver_key, solver = generate_keypair()
         sig = sign(solver_key, receipts[1].digest())
         self.assertTrue(verify_receipt_signature(solver, receipts[1], sig))
+
+    def test_settlement_obligations_and_gross_volume(self):
+        from apex_protocol.core.matching.netting import (
+            gross_volume, settlement_obligations,
+        )
+        obligations = settlement_obligations(self.result.executions)
+        self.assertEqual(residual_exposure(obligations), {})
+        self.assertEqual(gross_volume(self.result.executions), ONE_ETH)
+        # obligations net across pairs: each participant appears once
+        for assets in obligations.values():
+            self.assertTrue(all(v != 0 for v in assets.values()))
 
     def test_netting_graph(self):
         netting = netting_graph(self.result.executions)
@@ -365,3 +395,220 @@ class TestSDKAndDeterminism(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestHardeningLimits(unittest.TestCase):
+    """Tests for the limit fixes added in the hardening pass."""
+
+    def test_seal_requires_nonce_and_rejects_reuse_in_pool(self):
+        from apex_protocol.core.intent.envelope import SlotEnvelopePool, seal_trading_intent
+        from apex_protocol.network.encryption.threshold import seal_intent
+        key, address = generate_keypair()
+        intent = make_intent(key, address, ActionType.BUY, TWO_THOUSAND_USDC, ONE_ETH)
+        secret = hashlib.sha256(b"slot-secret").digest()
+
+        with self.assertRaises(TypeError):
+            seal_intent(canonical_bytes(intent.to_dict()), 1, secret)  # nonce now required
+
+        env_a = seal_trading_intent(intent, 1, secret)
+        self.assertGreaterEqual(len(env_a.envelope.nonce), 16)
+        env_b = seal_trading_intent(intent, 1, secret)
+        self.assertNotEqual(env_a.envelope.nonce, env_b.envelope.nonce)
+
+        other_intent = make_intent(key, address, ActionType.SELL, ONE_ETH,
+                                   PRICE_1900_FP, nonce=2)
+        env_c = seal_trading_intent(other_intent, 1, secret)
+        env_d = seal_trading_intent(make_intent(key, address, ActionType.BUY,
+                                                TWO_THOUSAND_USDC, ONE_ETH, nonce=3),
+                                    1, secret)
+
+        pool = SlotEnvelopePool(slot_id=1, max_envelopes=2)
+        self.assertIsNone(pool.add(env_a))
+        self.assertEqual(pool.add(env_a), "nonce reuse")
+        self.assertEqual(pool.add(env_b), "duplicate intent")
+        self.assertIsNone(pool.add(env_c))
+        self.assertEqual(pool.add(env_d), "slot envelope cap reached")
+
+    def test_same_nonce_different_plaintext_has_different_keystream(self):
+        """Synthetic-IV binding: nonce reuse alone does not leak XOR plaintext."""
+        from apex_protocol.network.encryption.threshold import seal_intent
+        secret = hashlib.sha256(b"slot-secret").digest()
+        nonce = b"r" * 16
+        a = seal_intent(b"alpha-plaintext", 1, secret, nonce=nonce)
+        b = seal_intent(b"bravo-plaintext", 1, secret, nonce=nonce)
+        xor_cipher = bytes(x ^ y for x, y in zip(a.ciphertext, b.ciphertext))
+        xor_plain = bytes(
+            x ^ y for x, y in zip(b"alpha-plaintext", b"bravo-plaintext")
+        )
+        self.assertNotEqual(xor_cipher, xor_plain)
+
+    def test_receipt_rejects_non_optimal_price_and_incomplete_cross(self):
+        import dataclasses
+        from apex_protocol.core.clearing.proof import build_receipt, verify_receipt
+        from apex_protocol.core.batch.auction import ClearingResult, Execution
+        from apex_protocol.core.state.state_manager import DeterministicStateManager
+
+        engine = BatchAuctionEngine(batch_window_ms=200)
+        buy_key, buyer = generate_keypair()
+        sell_key, seller = generate_keypair()
+        buy = make_intent(buy_key, buyer, ActionType.BUY, TWO_THOUSAND_USDC, ONE_ETH, nonce=1)
+        sell = make_intent(sell_key, seller, ActionType.SELL, ONE_ETH,
+                           PRICE_1900_FP, nonce=2)
+        engine.add_intent(buy)
+        engine.add_intent(sell)
+        result = engine.compute_clearing_prices(engine.collect_intents(1000.0))
+        intents = {1: buy, 2: sell}
+
+        state = DeterministicStateManager()
+        delta = state.apply_batch(0, result.balance_changes, [1, 2], {})
+        good_receipt = build_receipt(result, delta.new_state_root)
+        self.assertTrue(verify_receipt(good_receipt, result, intents,
+                                       delta.new_state_root).valid)
+
+        # Non-optimal price (buyer limit instead of optimum) must fail.
+        bad_price = 2000 * 10**6
+        fixed_execs = [
+            dataclasses.replace(e, execution_price_fp=bad_price,
+                                quote_amount=bad_price)
+            for e in result.executions
+        ]
+        bad_result = dataclasses.replace(
+            result, executions=fixed_execs,
+            clearing_prices_fp={BASE: bad_price},
+        )
+        bad_result = dataclasses.replace(
+            bad_result,
+            state_delta=engine._compute_state_delta(result.batch_id, fixed_execs),
+            balance_changes=engine._compute_balance_changes(fixed_execs),
+        )
+        bad_receipt = build_receipt(bad_result, delta.new_state_root)
+        outcome = verify_receipt(bad_receipt, bad_result, intents, delta.new_state_root)
+        self.assertFalse(outcome.valid)
+        self.assertTrue(any("volume-maximizing" in e for e in outcome.errors))
+
+        # Crossing book with zero executions must fail.
+        empty_result = dataclasses.replace(
+            result, executions=[], clearing_prices_fp={},
+            state_delta=engine._compute_state_delta(result.batch_id, []),
+            balance_changes={},
+        )
+        empty_receipt = build_receipt(empty_result, delta.new_state_root)
+        outcome = verify_receipt(empty_receipt, empty_result, intents,
+                                 delta.new_state_root)
+        self.assertFalse(outcome.valid)
+        self.assertTrue(any("crossing book" in e for e in outcome.errors))
+
+    def test_expired_intents_never_clear(self):
+        engine = BatchAuctionEngine(batch_window_ms=200)
+        key, addr = generate_keypair()
+        expired = make_intent(key, addr, ActionType.BUY, TWO_THOUSAND_USDC,
+                              ONE_ETH, nonce=1, deadline=1)
+        engine.add_intent(expired)
+        self.assertIsNone(engine.collect_intents(1000.0))
+        self.assertEqual(engine.rejected_intents, [(1, "deadline expired")])
+
+    def test_validator_gate_consumes_nonces(self):
+        from apex_protocol.core.intent.intent import IntentValidator
+        validator = IntentValidator(base_stake=10)
+        engine = BatchAuctionEngine(batch_window_ms=200, validator=validator)
+        buy_key, buyer = generate_keypair()
+        sell_key, seller = generate_keypair()
+        buy = make_intent(buy_key, buyer, ActionType.BUY, TWO_THOUSAND_USDC,
+                          ONE_ETH, nonce=1, stake=100)
+        sell = make_intent(sell_key, seller, ActionType.SELL, ONE_ETH,
+                           PRICE_1900_FP, nonce=2, stake=100)
+        engine.add_intent(buy)
+        engine.add_intent(sell)
+        batch = engine.collect_intents(1000.0)
+        self.assertIsNotNone(batch)
+        # Replaying the same nonce is rejected at the next slot boundary
+        engine2 = BatchAuctionEngine(batch_window_ms=200, validator=validator)
+        replayed = make_intent(buy_key, buyer, ActionType.BUY, TWO_THOUSAND_USDC,
+                               ONE_ETH, nonce=1, stake=100)
+        engine2.add_intent(replayed)
+        self.assertIsNone(engine2.collect_intents(1000.0))
+        self.assertTrue(any("Duplicate nonce" in reason
+                            for _, reason in engine2.rejected_intents))
+
+    def test_priority_liquidation_gets_precedence_at_same_limit(self):
+        engine = BatchAuctionEngine(batch_window_ms=200)
+        buy_key, buyer = generate_keypair()
+        ordinary_key, ordinary = generate_keypair()
+        liq_key, liq = generate_keypair()
+        # Buyer only wants half; two sellers at the same limit compete.
+        buy = make_intent(buy_key, buyer, ActionType.BUY, 1000 * 10**6,
+                          ONE_ETH // 2, nonce=1)
+        ordinary_sell = make_intent(ordinary_key, ordinary, ActionType.SELL,
+                                    ONE_ETH, PRICE_1900_FP, nonce=2)
+        liq_sell = make_intent(liq_key, liq, ActionType.LIQUIDATE,
+                               ONE_ETH, PRICE_1900_FP, nonce=3, priority=True)
+        engine.add_intent(buy)
+        engine.add_intent(ordinary_sell)
+        engine.add_intent(liq_sell)
+        result = engine.compute_clearing_prices(engine.collect_intents(1000.0))
+        filled_ids = {e.intent_id for e in result.executions
+                      if e.action != ActionType.BUY}
+        self.assertIn(liq_sell.intent_id, filled_ids)
+        self.assertNotIn(ordinary_sell.intent_id, filled_ids)
+
+    def test_solvency_enforcement_and_bounded_history(self):
+        from apex_protocol.core.state.state_manager import StateOrderError
+        strict = DeterministicStateManager(require_solvency=True,
+                                           completed_intents_limit=2)
+        with self.assertRaises(ValueError):
+            strict.apply_batch(0, {"0xdead": {"ETH": -10**18}}, [], {})
+        strict.apply_batch(0, {"0xdead": {"ETH": 10**18}}, [1, 2, 3], {})
+        self.assertEqual(len(strict.completed_intents), 2)
+        # completed intents are stored as string keys so replay/serialization
+        # cannot coerce them
+        self.assertIn("3", strict.completed_intents)
+
+    def test_min_price_floor_blocks_dust_clearing(self):
+        engine = BatchAuctionEngine(batch_window_ms=200,
+                                    min_price_fp=1000 * 10**6)
+        key, addr = generate_keypair()
+        # BUY limit = 1*1e18/1e18 = 1 fp; SELL limit = ceil(1*1e18/1e18) = 1 fp
+        buy = make_intent(key, addr, ActionType.BUY, 1, 10**18, nonce=1)
+        sell = make_intent(key, addr, ActionType.SELL, 10**18, 1, nonce=2)
+        engine.add_intent(buy)
+        engine.add_intent(sell)
+        result = engine.compute_clearing_prices(engine.collect_intents(1000.0))
+        self.assertEqual(result.executions, [])
+        self.assertEqual(len(result.unmatched_intents), 2)
+
+    def test_slash_is_idempotent_with_evidence_id(self):
+        comp = SolverCompetition(min_solvers=2)
+        comp.register_solver("solver", 1000)
+        self.assertEqual(comp.slash_solver("solver", 400, "miss", evidence_id="alert-1"), 400)
+        self.assertEqual(comp.slash_solver("solver", 400, "miss", evidence_id="alert-1"), 0)
+        self.assertEqual(comp.solver_stakes["solver"], 600)
+        self.assertEqual(comp.slash_solver("solver", 400, "miss", evidence_id="alert-2"), 400)
+        self.assertEqual(comp.solver_stakes["solver"], 200)
+
+    def test_intent_cap_bounds_pending_pool(self):
+        engine = BatchAuctionEngine(batch_window_ms=200, max_intents_per_batch=2)
+        key, addr = generate_keypair()
+        intents = [make_intent(key, addr, ActionType.BUY, TWO_THOUSAND_USDC,
+                               ONE_ETH, nonce=i) for i in (1, 2, 3)]
+        self.assertTrue(engine.add_intent(intents[0]))
+        self.assertTrue(engine.add_intent(intents[1]))
+        self.assertFalse(engine.add_intent(intents[2]))
+        batch = engine.collect_intents(1000.0)
+        self.assertEqual(len(batch.intents), 2)
+
+    def test_netting_ratio_with_external_residual(self):
+        from apex_protocol.core.matching.netting import netting_ratio
+        engine = BatchAuctionEngine(batch_window_ms=200)
+        buy_key, buyer = generate_keypair()
+        sell_key, seller = generate_keypair()
+        engine.add_intent(make_intent(buy_key, buyer, ActionType.BUY,
+                                      TWO_THOUSAND_USDC, ONE_ETH, nonce=1))
+        engine.add_intent(make_intent(sell_key, seller, ActionType.SELL,
+                                      ONE_ETH, PRICE_1900_FP, nonce=2))
+        result = engine.compute_clearing_prices(engine.collect_intents(1000.0))
+        self.assertEqual(netting_ratio(result.executions), 1.0)
+        self.assertAlmostEqual(
+            netting_ratio(result.executions, external_volume=10**18 // 2),
+            2 / 3,
+        )
+        self.assertEqual(netting_ratio([]), 0.0)

@@ -32,8 +32,9 @@ Assumptions:
 
 ### A3. Committee coalition / censorship
 - **Goal**: decrypt early, withhold shares, or censor an envelope.
-- **Mitigation**: threshold shares are required; shares are bound to
-  `(member, secret, slot)` and cannot be replayed; members are chain-seeded
+- **Mitigation**: Shamir shares over a secp256k1-size field; any `threshold`
+  shares reconstruct the slot secret and fewer reveal nothing; shares are
+  released per member after slot close; members are chain-seeded
   and rotatable per epoch (`SlotContext.derive_committee_seed`); an envelope's
   commitment binds the ciphertext to the plaintext, so a member cannot swap
   contents. Withholding shares blocks decryption for that slot but does not

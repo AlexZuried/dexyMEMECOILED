@@ -5,7 +5,7 @@
 | Suite | What it proves |
 |---|---|
 | `tests/test_core.py` | canonical encoding, signatures, replay, clearing conservation, state replay, solver validation |
-| `tests/test_extended.py` | L1 slots, threshold envelopes, VCG auction, receipts/proof checking, netting, liquidation, watcher, SDK |
+| `tests/test_extended.py` | L1 slots, threshold envelopes, VCG auction, receipts/proof checking (optimality + completeness), netting, liquidation, watcher, SDK, hardening limits (nonce pool, solvency, priority, caps) |
 | `tests/test_vectors.py` | byte-for-byte conformance with `tests/vectors/*.json` |
 | `tests/sim/test_network_sim.py` | multi-node agreement under shuffled/duplicate gossip, solver partition, imbalanced books |
 

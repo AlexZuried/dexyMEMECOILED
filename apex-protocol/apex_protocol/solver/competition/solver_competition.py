@@ -151,6 +151,7 @@ class SolverCompetition:
         self.rotation_history: List[str] = []
         self._win_counts: Dict[str, int] = {}
         self._vcg_auctions: Dict[int, VCGAuction] = {}
+        self._slashed_evidence: set = set()
         self.surplus_anomaly_alerts: List[str] = []
 
     def request_solver_bids(self, batch: Batch) -> SolverAuction:
@@ -418,13 +419,24 @@ class SolverCompetition:
         self.solver_stakes[solver] = stake
         self.solver_performance[solver] = SolverPerformance(solver=solver)
 
-    def slash_solver(self, solver: str, amount: int, reason: str):
-        """Slash solver stake for misbehavior."""
+    def slash_solver(self, solver: str, amount: int, reason: str,
+                     evidence_id: Optional[str] = None) -> int:
+        """Slash solver stake for misbehavior.
+
+        If ``evidence_id`` is supplied the slash is idempotent: replaying the
+        same evidence (e.g. a re-delivered alert) never slashes twice.  Returns
+        the amount actually slashed.
+        """
         if solver not in self.solver_stakes:
-            return
+            return 0
+        if evidence_id is not None:
+            if evidence_id in self._slashed_evidence:
+                return 0
+            self._slashed_evidence.add(evidence_id)
         actual_slash = min(max(0, amount), self.solver_stakes[solver])
         self.solver_stakes[solver] -= actual_slash
         if solver in self.solver_performance:
             self.solver_performance[solver].total_slashed += actual_slash
         logger.warning("SOLVER SLASHED: solver=%s amount=%s reason=%s",
                        solver, actual_slash, reason)
+        return actual_slash

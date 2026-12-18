@@ -1,7 +1,7 @@
 {
   "buy": {
     "canonical": "{\"action\":\"BUY\",\"amount_in\":2000000000,\"asset_pair\":[\"ETH\",\"USDC\"],\"deadline\":1000000000,\"intent_id\":1,\"min_amount_out\":1000000000000000000,\"nonce\":1,\"priority\":false,\"signature\":\"\",\"stake_deposit\":100,\"trader\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
-    "hash": "9f94522cc3a88ab119119176c0cf75c2af0ab221fa81addd85f9f10925bedfae",
+    "hash": "38574c7717485187f3a355db7ab86882e9d9f019ea63f3d2fb8317e5cf798383",
     "intent": {
       "action": "BUY",
       "amount_in": 2000000000,
@@ -22,7 +22,7 @@
   },
   "sell": {
     "canonical": "{\"action\":\"SELL\",\"amount_in\":1000000000000000000,\"asset_pair\":[\"ETH\",\"USDC\"],\"deadline\":1000000000,\"intent_id\":2,\"min_amount_out\":1900000000,\"nonce\":2,\"priority\":false,\"signature\":\"\",\"stake_deposit\":100,\"trader\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
-    "hash": "82c4aa18131b678b0b7d855b6a324d39b40bd8bf626c79fcb3a15ce3944811d3",
+    "hash": "a43cfdd4294e5554db07327362f05e6b675f1f163f0f32acee7add638bcde196",
     "intent": {
       "action": "SELL",
       "amount_in": 1000000000000000000,

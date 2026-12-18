@@ -298,6 +298,15 @@ class TestBatchAuction(unittest.TestCase):
                    for e in result_b.executions),
         )
 
+    def test_midpoint_price_is_side_symmetric(self):
+        # Buyer limit 2000, seller limit 1900 -> midpoint 1950, equal surplus.
+        buy = self._buys(self.buyer_key, self.buyer, 2000 * 10**6, 10**18, 1)
+        sell = self._sells(self.seller_key, self.seller, 10**18, 1900 * 10**6, 2)
+        self.engine.add_intent(buy)
+        self.engine.add_intent(sell)
+        result = self.engine.compute_clearing_prices(self._force_batch())
+        self.assertEqual(result.clearing_prices_fp[("ETH", "USDC")], 1950 * 10**6)
+
     def test_no_crossing_orders(self):
         buy = self._buys(self.buyer_key, self.buyer, 1000 * 10**6, 10**18, 1)
         sell = self._sells(self.seller_key, self.seller, 10**18, 2000 * 10**6, 2)

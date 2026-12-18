@@ -91,21 +91,34 @@ class VerificationResult:
 
 def verify_receipt(receipt: ClearingReceipt, result: ClearingResult,
                    intents_by_id: Dict[int, object],
-                   expected_state_root: Optional[bytes] = None) -> VerificationResult:
-    """Reference checker for all clearing claims listed in the module docstring."""
+                   expected_state_root: bytes) -> VerificationResult:
+    """Reference checker for clearing claims (SPEC §9).
+
+    Enforces:
+    1. receipt/result linkage (batch id, price map, clearing hash, state root)
+    2. uniform price and limit compliance per execution
+    3. base and quote conservation per pair
+    4. *optimality*: the claimed clearing price maximizes executed base volume
+       over the supplied intent set (volume-max on crossable books)
+    5. *completeness*: if the claimed book crosses (max buy limit >= min sell
+       limit), at least one execution must exist; unmatched crossing intents
+       are only allowed on the rationed side of the clearing price
+    6. every filled intent's fill is positive and its limit is respected
+    """
     errors: List[str] = []
 
     if receipt.batch_id != result.batch_id:
         errors.append("batch_id mismatch")
     if receipt.clearing_prices_fp != result.clearing_prices_fp:
         errors.append("clearing price mismatch")
-    if expected_state_root is not None and receipt.state_root != expected_state_root:
+    if receipt.state_root != expected_state_root:
         errors.append("state root mismatch")
     if hashlib.sha256(result.state_delta).digest() != receipt.clearing_hash:
         errors.append("clearing hash mismatch")
 
     per_pair_base: Dict[tuple, Dict[str, int]] = {}
     per_pair_quote: Dict[tuple, Dict[str, int]] = {}
+    filled_by_pair: Dict[tuple, set] = {}
     for ex in result.executions:
         pair = ex.asset_pair
         price = receipt.clearing_prices_fp.get(pair)
@@ -119,18 +132,17 @@ def verify_receipt(receipt: ClearingReceipt, result: ClearingResult,
             if ex.executed_amount <= 0:
                 errors.append(f"non-positive fill on intent {ex.intent_id}")
             if ex.action == ActionType.BUY:
-                limit = limit_price_fp(intent)
-                if price > limit:
+                if price > limit_price_fp(intent):
                     errors.append(f"buy intent {ex.intent_id} filled above limit")
             else:
-                limit = limit_price_fp(intent)
-                if price < limit:
+                if price < limit_price_fp(intent):
                     errors.append(f"sell intent {ex.intent_id} filled below limit")
         sides = per_pair_base.setdefault(pair, {'BUY': 0, 'SELL': 0})
         quotes = per_pair_quote.setdefault(pair, {'BUY': 0, 'SELL': 0})
         side = 'BUY' if ex.action == ActionType.BUY else 'SELL'
         sides[side] += ex.executed_amount
         quotes[side] += ex.quote_amount
+        filled_by_pair.setdefault(pair, set()).add(ex.intent_id)
 
     for pair, sides in per_pair_base.items():
         if sides['BUY'] != sides['SELL']:
@@ -143,4 +155,51 @@ def verify_receipt(receipt: ClearingReceipt, result: ClearingResult,
                 f"quote imbalance on {pair}: debits={quotes['BUY']} credits={quotes['SELL']}"
             )
 
+    # ---- optimality: claimed price must maximize base volume on the book ----
+    all_pairs = set(receipt.clearing_prices_fp) | set(per_pair_base)
+    for intent in intents_by_id.values():
+        pair = getattr(intent, 'asset_pair', None)
+        if pair is not None:
+            all_pairs.add(pair)
+    for pair in sorted(all_pairs, key=str):
+        claimed = receipt.clearing_prices_fp.get(pair)
+        buys = [(limit_price_fp(i), i) for i in intents_by_id.values()
+                if getattr(i, 'asset_pair', None) == pair
+                and getattr(i, 'action', None) == ActionType.BUY]
+        sells = [(limit_price_fp(i), i) for i in intents_by_id.values()
+                 if getattr(i, 'asset_pair', None) == pair
+                 and getattr(i, 'action', None) not in (None, ActionType.BUY)]
+        if not buys or not sells:
+            continue
+        best_price = _best_price(buys, sells)
+        if best_price is None:
+            if claimed is not None:
+                errors.append(f"clearing price on {pair} claimed for non-crossing book")
+            continue
+        if claimed is None:
+            errors.append(f"crossing book on {pair} has no clearing price")
+            continue
+        if claimed != best_price:
+            errors.append(
+                f"clearing price on {pair} is not volume-maximizing: "
+                f"claimed={claimed} best={best_price}"
+            )
+        # ---- completeness: crossing intents must be filled or rationed ----
+        matched = per_pair_base.get(pair, {}).get('SELL', 0)
+        buy_vol = sum(i.min_amount_out for limit, i in buys if limit > claimed)
+        if matched <= 0 and any(limit >= min(l for l, _ in sells) for limit, _ in buys):
+            errors.append(f"crossing book on {pair} produced no executions")
+        filled = filled_by_pair.get(pair, set())
+        for limit, intent in buys:
+            if intent.intent_id not in filled and limit > claimed and buy_vol > matched:
+                errors.append(
+                    f"buy intent {intent.intent_id} with limit above clearing price left unfilled"
+                )
+
     return VerificationResult(valid=not errors, errors=errors)
+
+
+def _best_price(buys, sells) -> Optional[int]:
+    """Reference volume-maximizing price (same rule as BatchAuctionEngine)."""
+    from ..batch.auction import BatchAuctionEngine
+    return BatchAuctionEngine()._find_clearing_price(buys, sells)

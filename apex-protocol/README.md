@@ -17,7 +17,7 @@ provides a clock, a bulletin board, and a court — nothing else.
 
 | Normal DEX | APEX |
 |---|---|
-| Order book is public; searchers race it | Order book is **encrypted per slot** by a chain-seeded threshold committee; keys release only after the slot closes. Front-running requires breaking encryption. |
+| Order book is public; searchers race it | Order book is **encrypted per slot** by a chain-seeded Shamir threshold committee; shares release only after the slot closes. Front-running requires breaking encryption. |
 | Sequencer / validator set runs ordering | **No consensus of its own.** `SlotContext(l1_height, l1_hash, l1_timestamp)` derives slots from an existing L1 block hash. Zero new security budget. |
 | Execution rights via tuned scoring / cartel heuristics | **VCG auction** on trader surplus: winner pays second-best net surplus. Truthful bidding is dominant; no magic weights. |
 | Liquidity = pools + TVL | **Netting-first clearing** among the batch's own intents. Residual exposure is the only external leg. No LP tokens, no impermanent loss. |
@@ -65,7 +65,7 @@ Run from the `apex-protocol/` directory:
 ```bash
 cd apex-protocol
 pip install -r requirements.txt        # cryptography + pytest
-python -m pytest -q                    # 66 tests
+python -m pytest -q                    # 81 tests
 python scripts/devnet.py               # end-to-end single-batch pipeline
 python scripts/bench.py                # clearing/state/receipt timings
 python scripts/gen_vectors.py          # regenerate conformance vectors
@@ -137,8 +137,8 @@ Tests: `tests/test_core.py`, `tests/test_extended.py`, `tests/test_vectors.py`,
 ## Economics in one worked example
 
 Buyer: 2000 USDC for ≥ 1 ETH (limit 2000). Seller: 1 ETH for ≥ 1900 USDC
-(limit 1900). Clearing price `P` in `[1900, 2000]`; total trader surplus is
-always 100 USDC.
+(limit 1900). Clearing price is the midpoint `P = 1950 USDC/ETH`; each side
+gets 50 USDC surplus (total 100).
 
 | Solver | Claimed surplus | Fee | Net |
 |---|---|---|---|

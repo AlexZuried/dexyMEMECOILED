@@ -124,10 +124,17 @@ class DeterministicStateManager:
     - No floating-point inconsistencies
     """
 
-    def __init__(self, snapshot_interval: int = 10000):
+    def __init__(self, snapshot_interval: int = 10000,
+                 require_solvency: bool = False,
+                 completed_intents_limit: Optional[int] = None):
         if snapshot_interval <= 0:
             raise ValueError("snapshot_interval must be positive")
         self.snapshot_interval = snapshot_interval
+        self.require_solvency = require_solvency
+        if completed_intents_limit is not None and completed_intents_limit <= 0:
+            raise ValueError("completed_intents_limit must be positive")
+        self.completed_intents_limit = completed_intents_limit
+        self._completed_order: List[int] = []
         self.current_batch_id = -1
         self.state_root = b''
 
@@ -135,7 +142,7 @@ class DeterministicStateManager:
         self.balances: Dict[str, Dict[str, int]] = {}  # address -> {asset -> balance}
         self.nonces: Dict[str, int] = {}  # address -> nonce
         self.solver_stakes: Dict[str, int] = {}  # solver -> stake
-        self.completed_intents: set = set()  # Set of executed intent IDs
+        self.completed_intents: set = set()  # Set of applied intent keys (str)
 
         # Event log (append-only): (batch_id, serialized StateDelta)
         self.event_log: List[Tuple[int, bytes]] = []
@@ -158,6 +165,16 @@ class DeterministicStateManager:
             raise StateOrderError(
                 f"Batch {batch_id} is not ahead of current batch {self.current_batch_id}"
             )
+
+        if self.require_solvency:
+            for address, changes in balance_changes.items():
+                for asset, delta in changes.items():
+                    new_balance = self.get_balance(address, asset) + delta
+                    if new_balance < 0:
+                        raise ValueError(
+                            f"insolvent batch {batch_id}: {address} {asset} "
+                            f"would be {new_balance}"
+                        )
 
         previous_root = self.state_root
 
@@ -203,7 +220,15 @@ class DeterministicStateManager:
             self.nonces[address] = nonce
 
         for intent_id in delta.intent_completions:
+            intent_id = str(intent_id)
             self.completed_intents.add(intent_id)
+            self._completed_order.append(intent_id)
+        if (self.completed_intents_limit is not None
+                and len(self._completed_order) > self.completed_intents_limit):
+            excess = len(self._completed_order) - self.completed_intents_limit
+            for old_id in self._completed_order[:excess]:
+                self.completed_intents.discard(old_id)
+            del self._completed_order[:excess]
 
         for solver, stake in delta.solver_stake_updates.items():
             self.solver_stakes[solver] = stake
@@ -332,6 +357,7 @@ class DeterministicStateManager:
         self.nonces = {}
         self.solver_stakes = {}
         self.completed_intents = set()
+        self._completed_order = []
         self.state_root = b''
         self.current_batch_id = -1
 

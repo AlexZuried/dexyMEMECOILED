@@ -17,11 +17,11 @@ behaviour, and [THREAT_MODEL.md](THREAT_MODEL.md) for trust assumptions.
 | Ed25519 signing/verification | Implemented | `apex_protocol/utils/crypto.py` |
 | Trading intents, validation, replay protection | Implemented | `apex_protocol/core/intent/intent.py` |
 | L1-anchored slot derivation | Implemented (reference) | `apex_protocol/core/ordering/slots.py` |
-| Threshold-encrypted intent envelopes | Implemented (reference primitive) | `apex_protocol/network/encryption/threshold.py`, `core/intent/envelope.py` |
+| Threshold-encrypted intent envelopes (Shamir-dealt committee, per-envelope key) | Implemented (reference primitive) | `apex_protocol/network/encryption/threshold.py`, `core/intent/envelope.py` |
 | Deterministic batch auction + clearing | Implemented | `apex_protocol/core/batch/auction.py` |
 | Netting graph / residual exposure | Implemented | `apex_protocol/core/matching/netting.py` |
 | Event-sourced state, snapshots, replay | Implemented | `apex_protocol/core/state/state_manager.py` |
-| Clearing receipts + reference proof checker | Implemented | `apex_protocol/core/clearing/proof.py`, `core/receipts.py` |
+| Clearing receipts + reference proof checker (optimality, completeness, conservation, state root) | Implemented | `apex_protocol/core/clearing/proof.py`, `core/receipts.py` |
 | Solver VCG auction + weighted fallback | Implemented | `apex_protocol/solver/competition/` |
 | Liquidation-as-intent + Dutch backstop | Implemented (reference) | `apex_protocol/solver/liquidation/engine.py` |
 | Watcher monitor (signed alerts) | Implemented (reference) | `apex_protocol/watcher/monitoring/monitor.py` |

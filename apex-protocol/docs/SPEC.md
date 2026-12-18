@@ -67,10 +67,16 @@ A `SlotContext(l1_height, l1_hash, l1_timestamp, window_ms)` defines a slot.
 
 An intents' plaintext (canonical `to_dict()`) is sealed per slot:
 
-- `key = sha256(slot_secret || nonce || slot_id_be8)`; ciphertext is XOR with a
-  SHA-256 counter-mode keystream. (Reference primitive; deployments replace
-  it with Shamir-shared keys over the same envelope interface.)
 - `commitment = sha256(plaintext)`.
+- `key = sha256("APEX-ENVELOPE-KEY" || slot_secret || nonce || slot_id_be8 ||
+  commitment)`; ciphertext is XOR with a SHA-256 counter-mode keystream.
+  Binding the commitment into the key (synthetic-IV) means a repeated nonce
+  with different plaintexts still yields independent keystreams; there is no
+  XOR two-time-pad. Deployments replace the primitive with Shamir/AEAD over
+  the same envelope interface.
+- `nonce` is REQUIRED, at least 16 bytes, and MUST be fresh per envelope.
+  `SlotEnvelopePool` rejects nonce reuse, duplicate commitments, and enforces
+  an optional per-slot envelope cap.
 - `EncryptedIntentEnvelope = {slot_id, commitment, ciphertext, nonce}`.
 - Decryption requires `threshold` committee shares; a share is bound to
   `(member_address, secret, slot_id)`. Opening verifies the commitment.
@@ -83,8 +89,15 @@ An intents' plaintext (canonical `to_dict()`) is sealed per slot:
 new deterministic slot (`slot = int(current_time // window)` strictly greater
 than the last consumed slot) with pending intents. `Batch.creation_time` is
 the slot boundary `slot * window`. `Batch.intents` is sorted by
-`(-stake_deposit, deadline, intent.hash())`. `Batch.hash()` is SHA-256 of
+`(not priority, -stake_deposit, deadline, intent.hash())` — liquidation
+backstop intents (`priority=True`) first. `Batch.hash()` is SHA-256 of
 canonical `{batch_id, creation_time_fp (ms), state_root, intent_hashes}`.
+
+At the slot boundary the engine gates intents: intents with
+`deadline < current_time` are rejected (`rejected_intents`), and when a
+`validator` is attached, `validate_and_mark` is applied so stake, signature,
+and replay checks are enforced and nonces consumed atomically. `add_intent`
+returns False once `max_intents_per_batch` is reached.
 
 ## 6. Clearing
 
@@ -92,14 +105,19 @@ For each asset pair, with BUY limits descending and SELL limits ascending
 (ties by intent hash):
 
 1. Candidate prices = distinct limit prices in the book.
-2. For each candidate `P`: demand = Σ base capacity of buys with limit ≥ P,
-   where capacity = `min(min_amount_out, floor(amount_in * SCALE / P))`;
-   supply = Σ `amount_in` of sells with limit ≤ P. Score =
-   `(-min(demand, supply), |demand - supply|, P)`; pick the minimum score.
-   If no candidate has positive volume, the book does not cross and all
-   intents are unmatched.
+2. For each candidate `P`: demand = Σ `min_amount_out` of buys with limit ≥ P
+   (capacity at `P` equals `min_amount_out` because `P ≤ limit` by
+   construction); supply = Σ `amount_in` of sells with limit ≤ P. The
+   executed base volume is `min(demand, supply)`; candidates achieving the
+   maximum volume form an interval `[P_low, P_high]` (limit prices at the
+   ends). The clearing price is the **midpoint** `(P_low + P_high) // 2`,
+   which splits the interval's surplus symmetrically between buyers and
+   sellers instead of anchoring to one side. If no candidate has positive
+   volume, the book does not cross and all intents are unmatched.
 3. Matched base volume `V = min(demand, supply)`. Allocate fills by price
-   priority up to `V` on each side.
+   priority up to `V` on each side; within a price level, `priority=True`
+   intents fill first. A clearing price below `min_price_fp` is treated as no
+   cross (dust guard).
 4. Uniform price `P` applies to all executions. Seller credits are
    `floor(fill * P / SCALE)`; the quote total is the sum of credits. Buyer
    debits split that exact total proportionally to base fill by largest
@@ -116,6 +134,21 @@ Liquidation intents (`action=LIQUIDATE`) are ordinary intents in the sell book;
 priority liquidation intents carry `priority=true`. If no solver bids within
 `backstop_slots`, a deterministic backstop intent is emitted at a Dutch floor
 price (`start * (1 - decay_bps * elapsed / 10000)`, clamped to ≥ 1).
+
+### 6.1 Fairness property (normative)
+
+The clearing-price rule has three properties that the protocol treats as part
+of its identity, not as tuning parameters:
+
+1. **No privileged price.** The price is a deterministic function of the
+   batch's intents only (never of solver order, wall-clock, or submission
+   history).
+2. **Symmetry.** Among prices that clear the same maximal volume, the midpoint
+   gives buyers and sellers equal surplus; the rule is invariant to swapping
+   the sides (BUY↔SELL with mirrored limits yields the mirrored price).
+3. **Spelling invariance.** Two intents with the same economic meaning but
+   different `(amount_in, min_amount_out)` spellings produce the same limit
+   price and therefore the same clearing price.
 
 ## 7. Solver competition
 
@@ -148,7 +181,10 @@ balance_changes, intent_completions, solver_stake_updates, previous_state_root,
 new_state_root, nonce_updates`; serialized canonically with sorted keys.
 
 - `state_root = sha256(canonical({balances (sorted), nonces (sorted),
-  solver_stakes (sorted), completed_intents (sorted), batch_id}))`.
+  solver_stakes (sorted), completed_intents (sorted strings), batch_id}))`.
+- `apply_batch` raises `ValueError` if `require_solvency=True` and any
+  resulting balance would be negative. `completed_intents_limit` bounds the
+  retained completed-intent set (oldest evicted).
 - Replay: from the nearest snapshot ≤ target, each delta's
   `previous_state_root` must equal the running root; the final computed root
   must equal the recorded root (`reconstruct_state` returns that result).
@@ -161,10 +197,13 @@ new_state_root, nonce_updates`; serialized canonically with sorted keys.
   total_quote_volume, state_root, clearing_hash = sha256(state_delta), solver}`.
 - `IntentReceipt` adds per-intent fill, quote, solver, state_root,
   clearing_hash; `digest() = sha256(canonical to_dict())`.
-- `verify_receipt(receipt, result, intents_by_id, expected_state_root)` checks:
-  batch id, price map, clearing hash, state root (if provided), uniform price
-  per execution, limit compliance per intent, base conservation per pair, quote
-  conservation per pair. Any violation ⇒ `valid=false` with error strings.
+- `verify_receipt(receipt, result, intents_by_id, expected_state_root)` — the
+  state root is REQUIRED — checks: batch id, price map, clearing hash, state
+  root, uniform price per execution, limit compliance per intent, base and
+  quote conservation per pair, **optimality** (the claimed price must equal the
+  volume-maximizing price over the supplied intent set), and **completeness**
+  (a crossing book must produce executions; no crossing intent may be left
+  unfilled on the rationed side). Any violation ⇒ `valid=false` with strings.
 - `IntentReceipt` verification checks linkage to the clearing receipt and the
   underlying execution.
 
@@ -185,3 +224,6 @@ new_state_root, nonce_updates`; serialized canonically with sorted keys.
 | Wrong-slot or under-threshold decryption | `ValueError` / `PermissionError` |
 | Bid with bad signature, duplicate solver, wrong batch, bad bond | rejected (`False` / error string) |
 | Auction with fewer than `min_solvers` bids | no winner (`None` / reason string) |
+| Expired intent at slot boundary | rejected (`rejected_intents`) |
+| Insolvent balance with `require_solvency=True` | `ValueError` |
+| Non-optimal / incomplete clearing in receipt | `verify_receipt` returns `valid=false` |

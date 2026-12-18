@@ -20,8 +20,10 @@ Intent set for one batch (`PRICE_SCALE = 10**18`, ETH quoted in USDC 6dp):
 - BUY 1 ETH with `amount_in = 2000 USDC`, `min_amount_out = 1 ETH` ⇒ limit 2000
 - SELL 1 ETH with `amount_in = 1 ETH`, `min_amount_out = 1900 USDC` ⇒ limit 1900
 
-Clearing price (see SPEC §6) is the volume-maximizing price; one valid choice
-is `P = 1900 USDC/ETH` (tie-break prefers lower imbalance then lower price).
+Clearing price (see SPEC §6) is the **midpoint** of the volume-maximizing
+interval: `[1900, 2000]` → `P = 1950 USDC/ETH`.  Splitting the interval
+symmetrically gives each side 50 USDC of surplus; anchoring to the lower or
+upper limit would hand 100 USDC to one side and 0 to the other.
 
 Total trader surplus over limits at price `P` is:
 

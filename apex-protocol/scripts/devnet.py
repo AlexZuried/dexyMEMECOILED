@@ -23,7 +23,7 @@ from apex_protocol.core.intent.intent import ActionType
 from apex_protocol.core.ordering.slots import SlotContext
 from apex_protocol.core.receipts import build_intent_receipts, verify_intent_receipt
 from apex_protocol.core.state.state_manager import DeterministicStateManager
-from apex_protocol.network.encryption.threshold import make_committee
+from apex_protocol.network.encryption.threshold import deal_slot_secret
 from apex_protocol.solver.competition.vcg import VCGCommitment, VCGAuction
 from apex_protocol.utils.crypto import generate_keypair, sign
 
@@ -34,7 +34,7 @@ ONE_ETH = 10**18
 def main():
     print("== 1. L1-anchored slot ==")
     ctx = SlotContext(l1_height=42, l1_hash="ab" * 32, l1_timestamp=1000.0)
-    committee, members = make_committee(ctx.slot_id)
+    committee, members, slot_secret = deal_slot_secret(ctx.slot_id)
     print(f"slot_id={ctx.slot_id} slot_time={ctx.slot_time} "
           f"committee={len(members)} threshold={committee.threshold}")
 
@@ -47,8 +47,8 @@ def main():
         BASE, ONE_ETH, 1900 * 10**6, deadline=10**9, nonce=2
     )
     envelopes = [
-        seal_trading_intent(buy, ctx.slot_id, committee.slot_secret, nonce=b"buy-nonce-000001"),
-        seal_trading_intent(sell, ctx.slot_id, committee.slot_secret, nonce=b"sell-nonce-00001"),
+        seal_trading_intent(buy, ctx.slot_id, slot_secret, nonce=b"buy-nonce-000001"),
+        seal_trading_intent(sell, ctx.slot_id, slot_secret, nonce=b"sell-nonce-00001"),
     ]
     for env in envelopes:
         print(f"envelope trader={env.trader[:12]}... commitment={env.commitment().hex()[:16]}... "
@@ -79,7 +79,7 @@ def main():
     opened = []
     for env in envelopes:
         plaintext = committee.decrypt(env.envelope)
-        opened.append(open_trading_intent(env, ctx.slot_id, committee.slot_secret))
+        opened.append(open_trading_intent(env, ctx.slot_id, slot_secret))
         print(f"opened intent {plaintext[:48]!r}...")
 
     print("\n== 5. Deterministic clearing ==")

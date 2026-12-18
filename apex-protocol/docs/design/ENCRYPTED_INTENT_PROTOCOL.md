@@ -26,11 +26,14 @@ IntentEnvelope = { envelope, trader: hex_pubkey, signature }
    clearing runs on plaintext.
 
 ## Reference primitive vs deployment
-The reference `seal_intent`/`open_intent` use an XOR keystream keyed by a
-slot secret (deterministic, testable). Production replaces this with a DKG
-epoch key and Shamir shares: `seal` = AEAD under the epoch key, `open` =
-reconstruction from `threshold` shares + AEAD decryption. The envelope shape,
-commitment check, and threshold semantics are unchanged.
+The reference implements Shamir secret sharing over `2**256 - 2**32 - 977`
+(`deal_slot_secret` splits a fresh 32-byte secret into per-member shares;
+`ThresholdCommittee.reconstruct_secret` interpolates from any `threshold`
+shares; fewer shares cannot reconstruct). Envelope encryption is an XOR
+keystream keyed by `sha256("APEX-ENVELOPE-KEY" || slot_secret || nonce ||
+slot_id || commitment)` with a required 16-byte unique nonce (synthetic-IV
+binding). Production replaces the AEAD layer (not the Shamir layer) with
+standard AEAD and a DKG in place of the dealer.
 
 ## Privacy caveats
 - Metadata (submitter, timing, envelope size) is visible. Deployments add

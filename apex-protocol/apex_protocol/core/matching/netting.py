@@ -55,11 +55,39 @@ def residual_exposure(netting: Dict[str, Dict[str, int]]) -> Dict[str, int]:
     return {asset: total for asset, total in totals.items() if total != 0}
 
 
-def netting_ratio(executions: List[Execution]) -> float:
-    """Fraction of traded notional that cleared internally (1.0 = fully netted).
+def settlement_obligations(executions: List[Execution]) -> Dict[str, Dict[str, int]]:
+    """Net settlement obligations per participant (what actually moves on-chain).
 
-    Internal crossing always nets; this simply reports the gross internal
-    volume as a single number for dashboards/monitoring.
+    Unlike raw balance changes, obligations are netted across all pairs: a
+    participant who is long ETH in one pair and short ETH in another owes only
+    the difference.  This is the clearinghouse efficiency claim made concrete:
+    gross traded notional can be many times the settlement volume.
     """
-    volume = sum(ex.executed_amount for ex in executions)
-    return 1.0 if volume > 0 else 0.0
+    return netting_graph(executions)
+
+
+def gross_volume(executions: List[Execution]) -> int:
+    """Total base volume traded across all executions (single-counted by side)."""
+    buys = sum(ex.executed_amount for ex in executions
+               if ex.action == ActionType.BUY)
+    sells = sum(ex.executed_amount for ex in executions
+                if ex.action != ActionType.BUY)
+    return max(buys, sells)
+
+
+def netting_ratio(executions: List[Execution], external_volume: int = 0) -> float:
+    """Fraction of total traded base volume that cleared internally.
+
+    ``1.0`` means no external leg was needed; if an execution list carries only
+    internal fills and ``external_volume`` is supplied, the ratio is
+    ``internal / (internal + external)``.  ``0.0`` when nothing traded.
+    """
+    # Base volume is single-counted: sum the BUY side (equal to the SELL side
+    # in a conserved clearing); fall back to the sell side if no buys present.
+    buys = sum(ex.executed_amount for ex in executions
+               if ex.action == ActionType.BUY)
+    sells = sum(ex.executed_amount for ex in executions
+                if ex.action != ActionType.BUY)
+    internal = buys if buys > 0 else sells
+    total = internal + max(0, external_volume)
+    return (internal / total) if total > 0 else 0.0
