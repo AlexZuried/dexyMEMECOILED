@@ -65,6 +65,12 @@ class IntentReceipt:
     def digest(self) -> bytes:
         return hashlib.sha256(canonical_bytes(self.to_dict())).digest()
 
+    def claim(self):
+        """``ReceiptClaim``: this per-intent receipt as a verifiable claim."""
+        from .crypto.claims import ReceiptClaim
+        return ReceiptClaim(batch_id=self.batch_id,
+                            component_roots=(self.digest(),))
+
 
 def build_intent_receipts(executions, batch_id: int, solver: Optional[str],
                           state_root: bytes, clearing_hash: bytes) -> Dict[int, IntentReceipt]:

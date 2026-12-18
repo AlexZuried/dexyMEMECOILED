@@ -77,6 +77,16 @@ class TradingIntent:
         """
         return hashlib.sha256(b"APEX-INTENT" + canonical_bytes(self.to_dict())).digest()
 
+    def claim(self):
+        """IntentClaim: the signed intent as a self-verifying claim."""
+        from ..crypto.claims import IntentClaim
+        return IntentClaim(
+            batch_id=-1,
+            intent_hash=self.hash(),
+            trader=self.trader,
+            intent_signature=self.signature,
+        )
+
     def verify_signature(self, public_key: Optional[str] = None) -> bool:
         """Verify the intent signature against ``public_key`` (default: trader)."""
         key = public_key if public_key is not None else self.trader

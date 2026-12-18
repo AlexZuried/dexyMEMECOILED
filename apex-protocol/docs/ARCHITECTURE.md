@@ -23,6 +23,12 @@ behaviour, and [THREAT_MODEL.md](THREAT_MODEL.md) for trust assumptions.
 | Event-sourced state, snapshots, replay, Merkle state tree + inclusion proofs | Implemented | `apex_protocol/core/state/state_manager.py` |
 | Clearing receipts + reference proof checker (optimality, completeness, conservation, state root) | Implemented | `apex_protocol/core/clearing/proof.py`, `core/receipts.py` |
 | Solver VCG auction + weighted fallback | Implemented | `apex_protocol/solver/competition/` |
+| Crypto binding layer: domain-tagged commitments, Merkle trees (batch/state/cert), hash chains, point seals, beacons | Implemented | `apex_protocol/core/crypto/commit.py` |
+| Self-verifying claims, one per core function (SLOT/ENVELOPE/INTENT/CLEARING/NETTING/SOLVER/STATE/RECEIPT) | Implemented | `apex_protocol/core/crypto/claims.py` |
+| Clearing certificate: sealed price -> opened price -> recomputed midpoint | Implemented | `apex_protocol/core/crypto/certificate.py` |
+| Verifiable clearing capability (one-shot right-to-clear bearer token) | Implemented | `apex_protocol/core/crypto/capability.py` |
+| Batch attestation (full proof-of-behaviour chain + attestation root) | Implemented | `apex_protocol/core/crypto/attest.py` |
+| Exit witness (value-carrying Merkle proof, root-only verification) | Implemented | `apex_protocol/core/state/state_manager.py` |
 | Liquidation-as-intent + Dutch backstop | Implemented (reference) | `apex_protocol/solver/liquidation/engine.py` |
 | Watcher monitor (signed alerts) | Implemented (reference) | `apex_protocol/watcher/monitoring/monitor.py` |
 | Trader SDK | Implemented (minimal) | `apex_protocol/client/sdk.py` |

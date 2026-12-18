@@ -241,3 +241,78 @@ new_state_root, nonce_updates`; serialized canonically with sorted keys.
 | Expired intent at slot boundary | rejected (`rejected_intents`) |
 | Insolvent balance with `require_solvency=True` | `ValueError` |
 | Non-optimal / incomplete clearing in receipt | `verify_receipt` returns `valid=false` |
+
+## 12. Cryptographic binding (v0.3)
+
+Every core function emits exactly one **claim** — an immutable, attributable,
+self-verifying statement.  Claims are ordered into a hash chain per batch; the
+order is part of what is committed:
+
+| Core function | Claim | Cryptographic object that *is* the value |
+|---|---|---|
+| Ordering (slot) | `SlotClaim` | `slot_id` recomputed from the L1 anchor; committee seed |
+| Encryption (envelope) | `EnvelopeClaim` | per-envelope key bound to nonce + commitment + slot |
+| Intent | `IntentClaim` | domain-separated signed `hash()` |
+| Batch | (intent Merkle root) | `MerkleTree` over signed intents (`APEX-BATCH-LEAF:`) |
+| Clearing | `ClearingClaim` | `PriceSeal` -> opened price -> recomputed midpoint |
+| Netting | `NettingClaim` | obligation Merkle root + sealed residual + ratio |
+| Solver rights | `SolverClaim` | `ClearingCapability` (signed, expiring, one-shot) |
+| State | `StateClaim` | pre/post state root, delta hash, Merkle root |
+| Proof / receipt | `ReceiptClaim` | binds every earlier claim root in the chain |
+
+### 12.1 Claims
+
+A claim's `claim_root` is
+`sha256("APEX-CLAIM" || kind || batch_id || canonical(body))` under the
+`APEX-CLAIM-ROOT` domain; its `claim_seal` is the same payload under the
+claim's own kind.  `verify()` runs structural checks, then the actor signature
+when the claim is attributed (solver claims).  `verify_claim_chain` additionally
+enforces that state transitions are contiguous and that a `ReceiptClaim` only
+names claims that appear before it.
+
+### 12.2 Clearing certificate
+
+`PriceSeal` commits to `{pair, price_fp}` under `APEX-PRICE-SEAL` before the
+price is revealed.  A `ClearingCertificate` carries the seals, the opened
+prices, the intent root, the clearing claim root, the state root, and an
+optional netting root; its `merkle_root` is a tree over the per-pair entries.
+`verify_certificate` checks that every seal opens and the roots bind;
+`verify_clearing_certificate` additionally **recomputes** `compute_clearing_prices`
+on the batch and requires the certificate and supplied result to equal the
+recomputation.  A hidden price mismatch is therefore not a dispute — it is a
+failed recomputation.
+
+### 12.3 Clearing capability
+
+`ClearingCapability = (batch_id, batch_root, asset_pair, price_fp, price_seal,
+winner, draw_beacon, expiry_batch, signature)`.  It is minted by
+`SolverCompetition.mint_clearing_capability` (returns `(capability, SolverClaim)`),
+verified by `cap.verify()`, registered by `CapabilityRegistry.register`, and
+spent exactly once by `consume(cap, witness)`.  Expired capabilities
+(`cap.is_expired(batch_id)`) are void.  The draw beacon is
+`beacon("APEX-BATCH-DRAW", batch.hash())` — fixed before any tie-break and
+unpredictable to a solver choosing a bid.
+
+### 12.4 Batch attestation
+
+`build_attestation(slot, intents, result, state_claim=..., certificate=...,
+netting_claim=..., solver_claim=...)` emits the ordered chain
+
+```
+SLOT -> ENVELOPE* -> INTENT* -> CLEARING* -> NETTING? -> SOLVER? -> STATE? -> RECEIPT
+```
+
+with `chain_head = HashChain("APEX-ATTESTATION").link(claim_root_i)` and
+`attest_root = sha256("APEX-ATTESTATION" || ordered claim roots || chain_head)`.
+Reordering, dropping, or re-signing any claim changes the root.  `verify()`
+recomputes both and verifies every claim (and the certificate when present);
+`verify_attestation(att, expected_intent_root, expected_state_root)` binds the
+attestation to a specific batch's inputs.
+
+### 12.5 Exit witness
+
+`export_exit_witness(manager, address, asset)` returns
+`{address, asset, key, value, proof, root, batch_id}` where `value` is the
+claimed balance and `proof` is its inclusion proof.  `verify_exit_witness(witness,
+expected_root)` checks the proof **against the published root only** — no state
+manager, no indexer — so a holder can prove the right to exit with one proof.

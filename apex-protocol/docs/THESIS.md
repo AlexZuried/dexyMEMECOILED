@@ -82,3 +82,102 @@ for an honest watcher.
 4. The only thing the chain sees is a root, a proof, and a fee.
 
 Everything else in this repository exists to make those four sentences true.
+
+---
+
+## The granularity move: no object, only an unbroken chain of proofs
+
+The four rewires above share one assumption we no longer need: that a DEX
+consists of *things* — a book, a pool, an auction, a receipt, a state. This
+repository now treats the whole protocol as **one chain of self-verifying
+proofs** in which every core value is *carried by* a cryptographic object and
+every cryptographic object is *consumed by exactly one core function*.
+
+That is the fifth rewire, and it is the one that defies normal architecture:
+
+### 5. There is no object to trust — only the next link that proves it
+
+Normal systems have a *reconciliation layer*: something that compares what was
+claimed with what happened, and decides. A dispute window, a socialized
+slashing vote, an admin pause, a "verify and call back". Every one of those is
+an admission that the system's own output is not checkable.
+
+APEX removes the layer by making each output *be* the check:
+
+```
+slot claim ─▶ envelope claim ─▶ intent claim ─▶ clearing claim
+   ─▶ netting claim ─▶ solver claim ─▶ state claim ─▶ receipt claim
+```
+
+Each claim is one hash of everything it asserts. Each claim is folded into a
+hash chain, so reordering breaks it. The chain's head plus the ordered roots
+gives one 32-byte **attestation root** — and that root is the batch's whole
+story. Verify the root and you have verified the slot, the sealed envelopes,
+the signed intents, the uniform clearing price, the conservation, the netting,
+the solver draw, the state transition, and the receipt that binds them.
+
+The mechanism that makes this *forced* rather than decorative — the rule that a
+normal DEX cannot copy without becoming a different system:
+
+| Core function | The crypto that *is* the value | What the value stops being |
+|---|---|---|
+| Ordering (slot) | `SlotClaim`: `slot_id` recomputed from the L1 anchor | a timestamp you take on faith |
+| Encryption (envelope) | per-envelope key bound to nonce + commitment + slot; `EnvelopeClaim` | "privacy" that is a policy |
+| Intent | domain-separated signed `hash()`; `IntentClaim` | a database row |
+| Batch | `intent_root`: Merkle over the signed intents | a list you have to trust |
+| Clearing | `PriceSeal` → opened price → recomputed midpoint; `ClearingClaim` | a number someone published |
+| Netting | obligation Merkle root + sealed residual; `NettingClaim` | a settlement report |
+| Solver rights | `ClearingCapability`: one-shot bearer right to clear, signed, expiring | a permissioned role |
+| State | `StateClaim` + Merkle inclusion proofs (value-free) | a balance lookup |
+| Proof | `ReceiptClaim` binding every prior claim | a promise to audit later |
+
+### The ClearingCapability: the right to clear becomes a bearer token
+
+This is the sharpest break with normal design. Today the right to clear a batch
+is an *identity* — the solver that the venue's backend happens to call. Here it
+is a **bearer capability**: a signed tuple `(batch_root, price_seal, winner,
+draw_beacon, expiry)` that anyone can verify and no one can forge. Solvers do
+not race to get a transaction in; they race to *open the seal* — to present the
+clearing witness whose recomputed midpoint matches the sealed price. First
+valid witness consumes the token, permanently. An invalid one burns only the
+loser's bond.
+
+Consequence: there is no permissioned role, no off-chain allowlist, no
+"approved solver". There is a token, and the token is public.
+
+### The price seal: a commitment that is also a fairness proof
+
+A clearing price is sealed *before* it is revealed. Opening it is the act of
+clearing. A light client holding only the seal and the opening checks that the
+price was not chosen after the fact. Holding the intent root, it recomputes the
+midpoint rule and checks the number was not chosen at all.
+
+That is how you get atomic fairness between two parties who are both anonymous
+in a public system: make the claim cheaper to check than to challenge. A
+challenge window exists to make lying *expensive*. A proof makes lying
+*invisible* — a lie cannot be expressed, because there is no field in which to
+write it.
+
+### The state root as a bearer instrument
+
+A state root is not only a commitment to balances. It is a *transferable
+promise*: anyone can be shown a leaf (say, an account balance) with a
+value-free inclusion proof, and verify it against the root without the whole
+state, without a trusted indexer, and without the protocol's cooperation.
+Exit — "prove I have the right to leave with this" — becomes one proof, not a
+support ticket. That is why `verify_exit_witness` is a protocol primitive here.
+
+### What is still a research claim (be honest)
+
+- A **zkVM proof** of the clearing computation replaces the reference checker
+  with a constant-size proof; the reference implementation stays the definition
+  and the guest proves it. Everything else in the chain is already feasible
+  today with one-way hashing.
+- **Batched threshold encryption** replaces the per-slot Shamir committee with
+  a scheme where *only the included set decrypts* (no pending-transaction
+  leakage). The current committee is a real Shamir share scheme over the
+  secp256k1 field, but epoch-scoped; that is the gap.
+- **Concentration** (who owns the clearing right over time) is the residual
+  market risk, not a cryptographic one. The capability draw is beacon-seeded
+  (`draw_beacon`), so ties are not deterministic; making that binding at scale
+  is governance the thesis does not solve with math.

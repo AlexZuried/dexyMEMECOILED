@@ -50,6 +50,17 @@ class IntentEnvelope:
     def commitment(self) -> bytes:
         return self.envelope.commitment
 
+    def claim(self):
+        """EnvelopeClaim: the sealed envelope as a self-verifying claim."""
+        from ..crypto.claims import EnvelopeClaim
+        return EnvelopeClaim(
+            batch_id=-1,
+            slot_id=self.envelope.slot_id,
+            commitment=self.envelope.commitment,
+            nonce_hex=self.envelope.nonce.hex(),
+            trader=self.trader,
+        )
+
 
 def new_nonce() -> bytes:
     """Fresh 16-byte nonce for one envelope (never reuse across envelopes)."""

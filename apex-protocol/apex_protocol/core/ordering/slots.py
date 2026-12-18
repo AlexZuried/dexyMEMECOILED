@@ -61,3 +61,19 @@ class SlotContext:
             'l1_hash': self.l1_hash.lower(),
         })
         return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big")
+
+    def claim(self):
+        """SlotClaim: the anchor + committee draw as a self-verifying claim.
+
+        The claim's ``slot_id`` is recomputed from the L1 anchor on
+        verification, so a slot cannot be claimed against a different block.
+        """
+        from ..crypto.claims import SlotClaim
+        return SlotClaim(
+            batch_id=-1,
+            l1_height=self.l1_height,
+            l1_hash=self.l1_hash,
+            slot_id=self.slot_id,
+            committee_seed=self.derive_committee_seed(),
+            window_ms=self.window_ms,
+        )

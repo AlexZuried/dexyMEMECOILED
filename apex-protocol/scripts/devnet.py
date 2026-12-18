@@ -113,6 +113,29 @@ def main():
     print(f"clearing receipt valid={verification.valid}; "
           f"{len(receipts)} intent receipts verified offline")
 
+    print("\n== 8. The whole batch is one chain of proofs ==")
+    from apex_protocol.core.crypto.attest import build_attestation
+    from apex_protocol.core.crypto.certificate import (
+        build_certificate, verify_clearing_certificate,
+    )
+    from apex_protocol.core.matching.netting import netting_claim
+    net_claim = netting_claim(result.executions, 0)
+    cert = build_certificate(result, batch.intent_root(), state.state_root,
+                             net_claim.obligation_root, solver=winner_address)
+    assert verify_clearing_certificate(cert, result, batch, state.state_root)[0]
+    attestation = build_attestation(
+        ctx, batch.intents, result, state_claim=state.last_state_claim,
+        certificate=cert, netting_claim=net_claim,
+    )
+    ok, reason = attestation.verify()
+    assert ok, reason
+    print("claim chain:", " -> ".join(attestation.claim_kinds()))
+    print(f"attest_root={attestation.attest_root.hex()[:16]}... "
+          f"claims={len(attestation.claims)}")
+    print("clearing price seal opens:",
+          cert.price_seals[next(iter(cert.price_seals))].opens_for(
+              cert.opened_prices[next(iter(cert.opened_prices))]))
+
 
 if __name__ == "__main__":
     main()

@@ -153,6 +153,10 @@ class SolverCompetition:
         self._vcg_auctions: Dict[int, VCGAuction] = {}
         self._slashed_evidence: set = set()
         self.surplus_anomaly_alerts: List[str] = []
+        # Verifiable clearing capabilities (core/crypto/capability.py)
+        from ...core.crypto.capability import CapabilityRegistry
+        self.capability_registry = CapabilityRegistry()
+        self._capabilities: Dict[int, list] = {}
 
     def request_solver_bids(self, batch: Batch) -> SolverAuction:
         """Create auction for batch execution."""
@@ -347,6 +351,56 @@ class SolverCompetition:
         if auction is None:
             return None
         return auction.clear()
+
+    # ---------------- verifiable clearing capabilities (crypto binding) ----------------
+
+    def mint_clearing_capability(self, batch: Batch, asset_pair: tuple,
+                                 price_fp: int, winner_key,
+                                 winner_address: str,
+                                 expiry_batch: Optional[int] = None):
+        """Mint the bearer capability that is the *right to clear* one batch.
+
+        Returns ``(capability, solver_claim)``.  The capability commits to the
+        batch's intent Merkle root, the sealed clearing price, the winner, the
+        batch draw beacon, and an expiry - and is signed by the winner.  The
+        solver claim is the self-verifying claim emitted for the competition.
+        """
+        from ...core.crypto.capability import mint_capability
+        from ...core.crypto.claims import SolverClaim
+        cap = mint_capability(
+            batch_id=batch.batch_id,
+            batch_root=batch.intent_root(),
+            asset_pair=asset_pair,
+            price_fp=price_fp,
+            winner_key=winner_key,
+            winner_address=winner_address,
+            draw_beacon=batch.draw_beacon(),
+            expiry_batch=expiry_batch,
+        )
+        self._capabilities.setdefault(batch.batch_id, []).append(cap)
+        self.capability_registry.register(cap)
+        claim = SolverClaim(
+            batch_id=batch.batch_id,
+            capability_id=cap.commitment(),
+            draw_beacon=cap.draw_beacon,
+            winner=cap.winner,
+            payment_fp=price_fp,
+        )
+        return cap, claim
+
+    def register_capability(self, cap) -> Optional[str]:
+        """Admit ``cap`` into the competition's one-shot capability registry."""
+        if cap.batch_id not in self._capabilities:
+            return "capability not minted by this competition"
+        if cap not in self._capabilities[cap.batch_id]:
+            return "capability not minted by this competition"
+        return self.capability_registry.register(cap)
+
+    def consume_capability(self, cap, witness: bytes) -> Optional[str]:
+        """Spend ``cap`` with a clearing witness (first valid witness wins)."""
+        if cap.batch_id not in self._capabilities:
+            return "capability not minted by this competition"
+        return self.capability_registry.consume(cap, witness)
 
     # ---------------- epoch surplus caps + surplus anomaly monitor ----------------
 

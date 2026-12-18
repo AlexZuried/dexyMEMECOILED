@@ -137,6 +137,8 @@ class DeterministicStateManager:
         self._completed_order: List[int] = []
         self.current_batch_id = -1
         self.state_root = b''
+        # Most recent self-verifying transition claim (core/crypto/claims.py)
+        self.last_state_claim = None
 
         # In-memory state (rebuilt from snapshots/event log on restart)
         self.balances: Dict[str, Dict[str, int]] = {}  # address -> {asset -> balance}
@@ -205,7 +207,25 @@ class DeterministicStateManager:
         if batch_id % self.snapshot_interval == 0:
             self.create_snapshot(batch_id)
 
+        # Self-verifying transition claim (see core/crypto/claims.py).  The
+        # state root itself is *not* changed: it stays a canonical-JSON hash;
+        # the Merkle root is a second, parallel commitment with an inclusion
+        # proof per leaf (see SPEC: "the two roots are not the same root").
+        self.last_state_claim = self._state_claim(delta)
         return delta
+
+    def _state_claim(self, delta: StateDelta):
+        """Build the ``StateClaim`` for a just-applied transition."""
+        from ..crypto.claims import StateClaim
+        from ..crypto.commit import domain_hash
+        merkle_root = build_state_tree(self).root
+        return StateClaim(
+            batch_id=delta.batch_id,
+            previous_root=delta.previous_state_root,
+            new_root=delta.new_state_root,
+            delta_hash=domain_hash("APEX-STATE-DELTA", delta.serialize().hex()),
+            merkle_root=merkle_root,
+        )
 
     def _apply_delta(self, delta: StateDelta):
         """Apply a delta's changes to in-memory state (no root update)."""
@@ -539,3 +559,70 @@ def verify_state_proof(manager: 'DeterministicStateManager', key: str,
     else:
         return False
     return MerkleStateTree.verify(key, value, proof, expected_root)
+
+
+# ---------------------------------------------------------------------------
+# Exit witness: the state root as a bearer instrument
+# ---------------------------------------------------------------------------
+
+def export_exit_witness(manager: 'DeterministicStateManager', address: str,
+                        asset: str) -> dict:
+    """Produce a self-contained proof of one balance, for exit or settlement.
+
+    The witness is *value-carrying*: it includes the claimed balance next to
+    the Merkle proof, so a verifier that holds only the published root can
+    check it without the state, the manager, or the protocol's cooperation.
+    """
+    tree = build_state_tree(manager)
+    key = balance_leaf_key(address, asset)
+    value = manager.get_balance(address, asset)
+    if key not in tree._index:
+        # No leaf means a zero balance; there is nothing to prove.
+        return {}
+    return {
+        'address': address,
+        'asset': asset,
+        'key': key,
+        'value': value,
+        'proof': tree.proof(key).hex(),
+        'root': tree.root.hex(),
+        'batch_id': manager.current_batch_id,
+    }
+
+
+def verify_exit_witness(witness: dict, expected_root: Optional[bytes] = None) -> bool:
+    """Light-client check of an exit witness against a published Merkle root.
+
+    Needs nothing but the witness and the root: no state manager, no trusted
+    indexer.  ``expected_root`` may be supplied as raw bytes or as hex; when
+    omitted the root carried in the witness is used (self-consistency only).
+    """
+    try:
+        key = witness['key']
+        value = witness['value']
+        proof = bytes.fromhex(witness['proof'])
+        root = bytes.fromhex(witness['root'])
+        if expected_root is not None:
+            if isinstance(expected_root, str):
+                expected_root = bytes.fromhex(expected_root)
+            if root != expected_root:
+                return False
+        # Recompute the balance leaf directly and walk the proof path.
+        if key != balance_leaf_key(witness['address'], witness['asset']):
+            return False
+        node = _leaf_hash(key, value)
+        import json as _json
+        obj = _json.loads(proof.decode('utf-8'))
+        if obj.get('key') != key:
+            return False
+        for sib in obj['siblings']:
+            sibling = bytes.fromhex(sib['hash'])
+            if sib['side'] == 'right':
+                node = _node_hash(node, sibling)
+            elif sib['side'] == 'left':
+                node = _node_hash(sibling, node)
+            else:
+                return False
+        return node == bytes.fromhex(obj['root']) == root
+    except (KeyError, ValueError, TypeError, IndexError):
+        return False

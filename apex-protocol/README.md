@@ -7,6 +7,7 @@ price, and every fill produces a receipt anyone can verify offline. The chain
 provides a clock, a bulletin board, and a court — nothing else.
 
 > Read the argument: [docs/THESIS.md](docs/THESIS.md) ·
+> Forward research: [docs/THESES.md](docs/THESES.md) ·
 > Normative rules: [docs/SPEC.md](docs/SPEC.md) ·
 > Trust assumptions: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
 > Economics: [docs/ECONOMICS.md](docs/ECONOMICS.md)
@@ -25,6 +26,7 @@ provides a clock, a bulletin board, and a court — nothing else.
 | Liquidator bots are privileged | Liquidation is an **ordinary priority intent** with a deterministic Dutch-floor backstop. One code path. |
 | Frontend queries an indexer | Receipts verify **offline**; the frontend is static and optional. |
 | Token inflation pays for security | **No token.** Solvers, committee, and watchers are paid from execution surplus and fees. |
+| Trust the venue's database | **Every core function emits a self-verifying claim.** Claims chain into one `attest_root` per batch; the right to clear is a signed, expiring **capability**; the clearing price is a **seal** that opens to the midpoint rule; a balance is an **exit witness** verifiable against the root alone. |
 
 See [docs/design/](docs/design/) for the clearing-proof circuit spec, the
 encrypted-intent protocol, and the based escape hatch.
@@ -65,7 +67,7 @@ Run from the `apex-protocol/` directory:
 ```bash
 cd apex-protocol
 pip install -r requirements.txt        # cryptography + pytest
-python -m pytest -q                    # 83 tests
+python -m pytest -q                    # 120 tests
 python scripts/devnet.py               # end-to-end single-batch pipeline
 python scripts/bench.py                # clearing/state/receipt timings
 python scripts/gen_vectors.py          # regenerate conformance vectors
@@ -130,7 +132,8 @@ intents ≈ 1.3 ms, 500 intents ≈ 6.4 ms, receipt verification < 0.5 ms.
 
 Full matrix and data-flow diagram: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Tests: `tests/test_core.py`, `tests/test_extended.py`, `tests/test_vectors.py`,
-`tests/sim/test_network_sim.py` (adversarial simulation).
+`tests/test_crypto_binding.py` (claims, certificate, capability, attestation,
+exit witness), `tests/sim/test_network_sim.py` (adversarial simulation).
 
 ---
 
@@ -165,7 +168,7 @@ apex-protocol/
     utils/         crypto.py
   scripts/         devnet.py, bench.py, gen_vectors.py, run_solver.py, run_relayer.py
   tests/           test_core.py, test_extended.py, test_vectors.py, sim/, vectors/
-  docs/            THESIS, SPEC, ARCHITECTURE, ECONOMICS, THREAT_MODEL,
+  docs/            THESIS, THESES, SPEC, ARCHITECTURE, ECONOMICS, THREAT_MODEL,
                    OPERATIONS, ADRs/, design/, CONTRIBUTING
 ```
 

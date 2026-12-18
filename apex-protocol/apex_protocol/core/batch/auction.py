@@ -65,6 +65,25 @@ class Batch:
         }
         return hashlib.sha256(canonical_bytes(payload)).digest()
 
+    def intent_root(self) -> bytes:
+        """Merkle root over the batch's signed intents (``APEX-BATCH-LEAF``).
+
+        The leaves are the intents, keyed by their (domain-tagged) intent
+        hash, with the *canonical intent dict* as the value.  Anyone holding
+        the intent can prove it was in *this* batch without the whole batch.
+        """
+        from ..crypto.commit import MerkleTree
+        leaves = {i.hash().hex(): i.to_dict() for i in self.intents}
+        return MerkleTree(leaves, leaf_tag="APEX-BATCH-LEAF:",
+                          node_tag="APEX-BATCH-NODE:").root
+
+    def draw_beacon(self) -> bytes:
+        """Public randomness for this batch: derived from the batch's own
+        commitment, so it is fixed before any tie/rotation draw and
+        unpredictable to a solver choosing a bid."""
+        from ..crypto.commit import beacon
+        return beacon("APEX-BATCH-DRAW", self.hash())
+
 
 @dataclass
 class Execution:
@@ -101,6 +120,27 @@ class ClearingResult:
     def total_volume(self) -> int:
         """Total base volume executed (single-counted)."""
         return self.total_base_volume
+
+    def clearing_claims(self) -> List:
+        """One ``ClearingClaim`` per cleared pair (lazy import)."""
+        from ..crypto.claims import ClearingClaim
+        claims = []
+        for pair, price in sorted(self.clearing_prices_fp.items()):
+            pair_execs = [e for e in self.executions if e.asset_pair == pair]
+            base_vol = sum(e.executed_amount for e in pair_execs
+                           if e.action == ActionType.BUY)
+            quote_vol = sum(e.quote_amount for e in pair_execs
+                            if e.action == ActionType.BUY)
+            claims.append(ClearingClaim(
+                batch_id=self.batch_id,
+                asset_pair=pair,
+                clearing_price_fp=price,
+                total_base_volume=base_vol,
+                total_quote_volume=quote_vol,
+                intent_root=b'',
+                state_root=b'',
+            ))
+        return claims
 
 
 class BatchAuctionEngine:

@@ -91,3 +91,23 @@ def netting_ratio(executions: List[Execution], external_volume: int = 0) -> floa
     internal = buys if buys > 0 else sells
     total = internal + max(0, external_volume)
     return (internal / total) if total > 0 else 0.0
+
+
+def netting_claim(executions: List[Execution], batch_id: int = -1):
+    """``NettingClaim``: the obligation root + residual, sealed.
+
+    The obligation root is a Merkle root over ``netting_graph(executions)``;
+    anyone holding one participant's obligations can prove them against it.
+    """
+    from ..crypto.commit import MerkleTree
+    from ..crypto.claims import NettingClaim
+    graph = netting_graph(executions)
+    tree = MerkleTree(graph, leaf_tag="APEX-NET-LEAF:", node_tag="APEX-NET-NODE:")
+    residual = residual_exposure(graph)
+    return NettingClaim(
+        batch_id=batch_id,
+        obligation_root=tree.root,
+        netting_ratio_bps=int(round(netting_ratio(executions) * 10_000)),
+        residual_count=len(residual),
+        gross_volume=gross_volume(executions),
+    )
