@@ -51,13 +51,15 @@ class RelayerNode:
             self.stop()
     
     def _run_cycle(self):
-        """Single relayer cycle."""
-        # In production:
-        # 1. Listen for new intents/messages from peers
-        # 2. Validate message signatures and stakes
-        # 3. Propagate to connected peers (flooding algorithm)
-        # 4. Track relay metrics for rewards
-        pass
+        """Single relayer cycle.
+
+        STUB: no P2P network is implemented yet.  In production this would:
+        1. Listen for new intents/messages from peers
+        2. Validate message signatures and stakes
+        3. Propagate to connected peers (flooding algorithm)
+        4. Track relay metrics for rewards
+        """
+        return None
     
     def stop(self):
         """Stop the relayer node."""

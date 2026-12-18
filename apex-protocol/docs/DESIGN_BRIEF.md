@@ -1,3 +1,11 @@
+# APEX Protocol - Original Design Brief
+
+> This is the original system-design prompt that motivated this repository.
+> It describes target requirements, not the current implementation status
+> (see [ARCHITECTURE.md](ARCHITECTURE.md) for what is implemented today).
+
+---
+
 You are a senior distributed systems architect, low-latency trading engineer, and adversarial economist.
 
 Your task is to DESIGN and SPECIFY a production-grade decentralized exchange (DEX) architecture with the following NON-NEGOTIABLE constraints and goals:
