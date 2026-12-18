@@ -47,3 +47,6 @@ ENV/
 # System
 .DS_Store
 Thumbs.db
+
+# Rust
+apex-protocol-rust/target/

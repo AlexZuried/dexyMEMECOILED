@@ -1,0 +1,393 @@
+name: rust-ci
+
+# Safety CI for the `apex-protocol-rust` crate — the second, memory-safe
+# implementation of the APEX Protocol.
+#
+# This workflow is deliberately *stricter* than the Python CI:
+#
+#   * the crate must build and test with **zero network** (`--offline`) and
+#     **zero dependencies** (the `Cargo.toml` `[dependencies]` table must stay
+#     empty; a guard job fails the build if it is not);
+#   * every lint the crate denies must actually be enforced by a plain
+#     `cargo clippy` (no `--cap-lints allow`); the library is then re-checked
+#     with every lossy-cast lint and every panic lint promoted to errors, so a
+#     review cannot silently drop them;
+#   * `unsafe` is rejected twice: once by the crate's own `forbid` and once
+#     by a grep guard over `src/` (belt and braces against a future
+#     `#[allow]` sneaking in);
+#   * no `unwrap`/`expect`/`panic!` in `src/` (outside the conformance test
+#     harness and doc comments) — checked by grep as well as by clippy, because
+#     a lint allow at the top of a file would hide it;
+#   * the Rust implementation must reproduce the Python-generated vector file
+#     byte-for-byte. The job **regenerates** the vectors from the Python
+#     reference and fails if the committed file is stale, so the two
+#     implementations cannot drift apart in a PR that only touches one side;
+#   * the crate must also build for `wasm32-unknown-unknown` (the target the
+#     zkVM guest and browser light client use) — a change that adds a
+#     platform-specific dependency or `std::fs` in the library breaks here;
+#   * tests run in both debug and release with `overflow-checks = true` in
+#     both profiles: consensus arithmetic must not wrap.
+
+on:
+  push:
+    branches: [main, revert-2-main]
+    paths:
+      - "apex-protocol-rust/**"
+      - "apex-protocol/scripts/gen_rust_vectors.py"
+      - "apex-protocol/apex_protocol/core/**"
+      - "apex-protocol/apex_protocol/network/encryption/**"
+      - ".github/workflows/rust-ci.yml"
+  pull_request:
+    paths:
+      - "apex-protocol-rust/**"
+      - "apex-protocol/scripts/gen_rust_vectors.py"
+      - "apex-protocol/apex_protocol/core/**"
+      - "apex-protocol/apex_protocol/network/encryption/**"
+      - ".github/workflows/rust-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No network, ever: the crate has no dependencies and must build from a bare
+  # checkout. `CARGO_NET_OFFLINE` makes an accidental fetch (e.g. a new
+  # `[dependencies]` entry added in a PR) fail loudly here.
+  CARGO_NET_OFFLINE: "true"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Supply-chain guard: the crate must stay dependency-free and unsafe-free.
+  # ---------------------------------------------------------------------------
+  guards:
+    name: zero-deps + no-unsafe guards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cargo.toml has no dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re, sys, pathlib
+          text = pathlib.Path("apex-protocol-rust/Cargo.toml").read_text()
+          # Strip comments, then look for non-empty dependency tables.
+          lines = [l.split("#", 1)[0].strip() for l in text.splitlines()]
+          section = None
+          offenders = []
+          for raw in lines:
+              if not raw:
+                  continue
+              if raw.startswith("["):
+                  section = raw
+                  continue
+              if section in (
+                  "[dependencies]",
+                  "[dev-dependencies]",
+                  "[build-dependencies]",
+              ) or (section or "").startswith("[target."):
+                  offenders.append((section, raw))
+          if offenders:
+              print("::error::apex-protocol-rust must stay zero-dependency; found:", offenders)
+              sys.exit(1)
+          print("zero-dependency guard: OK")
+          PY
+
+      - name: No Cargo.lock with external packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          lock="apex-protocol-rust/Cargo.lock"
+          if [ -f "$lock" ]; then
+            n=$(grep -c '^\[\[package\]\]' "$lock" || true)
+            # Exactly one package: the crate itself.
+            if [ "$n" -ne 1 ]; then
+              echo "::error::Cargo.lock has $n packages; the crate must stay dependency-free"
+              exit 1
+            fi
+            if grep -q '^source = ' "$lock"; then
+              echo "::error::Cargo.lock contains an external source; the crate must stay dependency-free"
+              exit 1
+            fi
+            echo "Cargo.lock guard: OK ($n package)"
+          else
+            echo "no Cargo.lock committed (fine for a library crate)"
+          fi
+
+      - name: No unsafe code anywhere
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Any `unsafe` token outside comments/docstrings is a failure. The
+          # conformance binary and tests are included: none of them need it.
+          if grep -rnE '\bunsafe\b' apex-protocol-rust/src apex-protocol-rust/tests; then
+            echo "::error::unsafe code found in apex-protocol-rust"
+            exit 1
+          fi
+
+      - name: No unwrap/expect/panic outside the test harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The conformance binary is a test harness and is explicitly allowed
+          # to unwrap; the library must not. `src/sha256.rs` has a helper named
+          # `expect` on a parser (not Result::expect) — only flag real calls.
+          if grep -rnE '\.unwrap\(\)|\.expect\(|panic!\(|unreachable!\(|todo!\(' \
+              apex-protocol-rust/src --include='*.rs' \
+              | grep -v 'src/bin/conformance.rs' \
+              | grep -vE '\.expect\(b|self\.expect\(' ; then
+            echo "::error::panicking construct found in the apex-protocol-rust library"
+            exit 1
+          fi
+
+      - name: No allow(unsafe_code) / forbid-lint escapes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rnE 'allow\(unsafe_code\)|forbid\(unsafe_code\)' apex-protocol-rust/src \
+              | grep -v '#!\[forbid(unsafe_code)\]'; then
+            echo "::error::unsafe_code lint waiver found"
+            exit 1
+          fi
+          # Denied safety lints must not be re-allowed in the library.
+          if grep -rnE 'allow\((clippy::)?(unwrap_used|expect_used|panic)' \
+              apex-protocol-rust/src --include='*.rs' \
+              | grep -v 'src/bin/conformance.rs'; then
+            echo "::error::a denied safety lint was allowed inside the library"
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------
+  # 2. Formatting, lints, docs.
+  # ---------------------------------------------------------------------------
+  lint:
+    name: fmt + clippy + rustdoc
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: cargo fmt --check
+        working-directory: apex-protocol-rust
+        run: cargo fmt --all -- --check
+
+      - name: cargo build (rustc lints: missing_docs, unused_must_use, forbid unsafe)
+        working-directory: apex-protocol-rust
+        run: |
+          set -euo pipefail
+          # A fresh target dir, so `Finished` lines cannot mask a cached build.
+          cargo clean
+          cargo build --offline --all-targets 2>&1 | tee build.log
+          if grep -E ': warning:' build.log; then
+            echo "::error::rustc warnings are not allowed"
+            exit 1
+          fi
+          # The deny-level rustc lints must be present in the policy, not just
+          # assumed from a clean build.
+          grep -q 'unsafe_code = "forbid"' Cargo.toml
+          grep -q 'unused_must_use = "deny"' Cargo.toml
+          grep -q 'unwrap_used = "deny"' Cargo.toml
+          grep -q 'panic = "deny"' Cargo.toml
+
+      - name: cargo clippy (crate lint policy, all targets)
+        working-directory: apex-protocol-rust
+        run: |
+          set -euo pipefail
+          # `Cargo.toml` carries the clippy policy: the denied lints
+          # (unsafe_code, unwrap_used, expect_used, panic, unused_must_use)
+          # fail this step on their own; the warning-level safety lints
+          # (arithmetic_side_effects, indexing_slicing, casts) are summarised
+          # so a regression is visible in the PR log.
+          cargo clippy --offline --all-targets --message-format short 2>&1 | tee clippy.log
+          # `tee` masks the exit status; re-check the log for hard errors.
+          test "$(grep -c ': error' clippy.log || true)" -eq 0
+          echo "--- clippy warning summary ---"
+          grep -E '^(src|tests)/.*warning:' clippy.log \
+            | sed -E 's/.*warning: //' | cut -c1-60 | sort | uniq -c | sort -rn | head -30 || true
+
+      - name: library is free of denied constructs
+        working-directory: apex-protocol-rust
+        run: |
+          set -euo pipefail
+          # The conformance binary and the integration tests carry explicit
+          # `allow` attributes for unwrap/expect/panic because they are test
+          # harnesses. The library itself must pass with those lints denied.
+          if grep -rnE '^\s*#!?\[allow' src --include='*.rs' | grep -v 'src/bin/conformance.rs'; then
+            echo "::error::allow attribute found in the library"
+            exit 1
+          fi
+          # Lossy casts (`cast_possible_truncation`, `cast_sign_loss`,
+          # `cast_possible_wrap`) are hard errors for the library, and every
+          # remaining lossy float→int site is annotated in-source with a
+          # comment explaining its clamp.
+          cargo clippy --offline --lib -- \
+            -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic \
+            -D clippy::cast_possible_truncation -D clippy::cast_sign_loss \
+            -D clippy::cast_possible_wrap
+
+      - name: cargo doc (intra-doc links must resolve)
+        working-directory: apex-protocol-rust
+        env:
+          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links
+        run: cargo doc --offline --no-deps
+
+  # ---------------------------------------------------------------------------
+  # 3. Tests: debug and release, both with overflow checks.
+  # ---------------------------------------------------------------------------
+  test:
+    name: test (${{ matrix.profile }}) on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        profile: [debug, release]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo test (${{ matrix.profile }})
+        working-directory: apex-protocol-rust
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.profile }}" = "release" ]; then
+            cargo test --offline --release --lib --tests --bins
+          else
+            cargo test --offline --lib --tests --bins
+          fi
+
+      - name: overflow checks are on in the release profile
+        working-directory: apex-protocol-rust
+        run: |
+          set -euo pipefail
+          # Debug has overflow checks by default; release must opt in. A
+          # consensus crate must never wrap silently, so the profile setting
+          # is asserted structurally here and exercised by the release test
+          # run above (the clearing/state tests panic on wrapping arithmetic
+          # in release if this is ever removed).
+          python3 - <<'PY'
+          import pathlib, re, sys
+          text = pathlib.Path("Cargo.toml").read_text()
+          rel = re.search(r"\[profile\.release\](.*?)(\n\[|\Z)", text, re.S)
+          if not rel or "overflow-checks = true" not in rel.group(1):
+              print("::error::release profile must set overflow-checks = true")
+              sys.exit(1)
+          print("overflow-checks guard: OK")
+          PY
+
+  # ---------------------------------------------------------------------------
+  # 4. Cross-implementation conformance against the Python vectors.
+  # ---------------------------------------------------------------------------
+  conformance:
+    name: vector parity (Rust vs Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: install Python test deps (reference side only)
+        run: python3 -m pip install --disable-pip-version-check pytest
+
+      - name: regenerate vectors from the Python reference
+        working-directory: apex-protocol
+        run: |
+          set -euo pipefail
+          PYTHONPATH=. python3 scripts/gen_rust_vectors.py
+          # If the regenerated file differs from what is committed, the two
+          # implementations have drifted: fail with a diff so the author sees
+          # exactly which digest changed.
+          cd ..
+          if ! git diff --quiet -- apex-protocol-rust/vectors/conformance.json; then
+            echo "::error::committed vectors/conformance.json is stale; regenerate and commit it"
+            git diff -- apex-protocol-rust/vectors/conformance.json | head -200
+            exit 1
+          fi
+
+      - name: cargo run apex-conformance (debug)
+        working-directory: apex-protocol-rust
+        run: cargo run --offline --bin apex-conformance -- vectors/conformance.json
+
+      - name: cargo run apex-conformance (release)
+        working-directory: apex-protocol-rust
+        run: cargo run --offline --release --bin apex-conformance -- vectors/conformance.json
+
+      - name: Python reference suite still passes
+        working-directory: apex-protocol
+        run: PYTHONPATH=. python3 -m pytest -q tests/test_core.py tests/test_crypto_binding.py
+
+  # ---------------------------------------------------------------------------
+  # 5. Target portability: wasm32 (browser light client / zkVM guest shape).
+  # ---------------------------------------------------------------------------
+  wasm:
+    name: build wasm32-unknown-unknown
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: cargo build --target wasm32-unknown-unknown --release
+        working-directory: apex-protocol-rust
+        run: cargo build --offline --target wasm32-unknown-unknown --release
+
+      - name: no std filesystem/network in the library
+        working-directory: apex-protocol-rust
+        run: |
+          set -euo pipefail
+          # The library must stay embeddable: no file, socket, or thread APIs
+          # outside the conformance binary.
+          if grep -rnE 'std::(fs|net|process|thread)\b' src --include='*.rs' \
+              | grep -v 'src/bin/'; then
+            echo "::error::std I/O or threading found in the apex-protocol-rust library"
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------
+  # 6. Dependency and unsafe audit, even though there are no dependencies.
+  # ---------------------------------------------------------------------------
+  audit:
+    name: supply-chain audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: cargo metadata has no third-party packages
+        working-directory: apex-protocol-rust
+        run: |
+          set -euo pipefail
+          cargo metadata --offline --format-version 1 --no-deps > /dev/null
+          python3 - <<'PY'
+          import json, subprocess, sys
+          meta = json.loads(subprocess.check_output(
+              ["cargo", "metadata", "--offline", "--format-version", "1"]))
+          pkgs = [p["name"] for p in meta["packages"]]
+          if pkgs != ["apex-protocol"]:
+              print("::error::unexpected packages in the build graph:", pkgs)
+              sys.exit(1)
+          print("dependency graph: only", pkgs)
+          PY
+
+      - name: cargo tree must be a single node
+        working-directory: apex-protocol-rust
+        run: |
+          set -euo pipefail
+          out=$(cargo tree --offline 2>/dev/null || true)
+          echo "$out"
+          lines=$(echo "$out" | grep -c 'apex-protocol' || true)
+          if [ "$lines" -ne 1 ]; then
+            echo "::error::unexpected dependency tree"
+            exit 1
+          fi
