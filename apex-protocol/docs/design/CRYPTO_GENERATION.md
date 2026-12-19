@@ -419,7 +419,7 @@ a checkable claim rather than an aspiration:
 - `.github/workflows/rust-ci.yml` **regenerates** the vectors from Python in
   CI and fails if the committed file is stale, so the two implementations
   cannot drift apart in a one-sided change.
-- 55 Rust integration tests cover the same primitives plus adversarial cases
+- 56 Rust integration tests cover the same primitives plus adversarial cases
   (lying receipt, re-sealed price, stripped claim, reordered chain, forged
   witness, one-shot capability).
 

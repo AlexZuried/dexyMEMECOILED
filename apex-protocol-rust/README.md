@@ -32,8 +32,8 @@ byte.
 | `receipt` | clearing receipts + the SPEC §9 reference checker | `core/clearing/proof.py` |
 | `capability` | clearing capability payload/id/seal check + one-shot registry | `core/crypto/capability.py` |
 
-The library is `no_std`-ready by construction (std-only, no I/O in the core
-modules) and builds for `wasm32-unknown-unknown` as well as native targets.
+The library uses only `std` (no external crates, no I/O in the core modules)
+and builds for `wasm32-unknown-unknown` as well as native targets.
 `src/bin/conformance.rs` is the one place std I/O is used: it reads the vector
 file and exits non-zero on any mismatch.
 
@@ -63,7 +63,7 @@ apex-protocol-rust/
 ```bash
 export PATH=/path/to/rust/bin:$PATH     # rustc/cargo with no network needed
 cd apex-protocol-rust
-cargo test --offline                    # 55 tests across 4 integration suites
+cargo test --offline                    # 56 tests across 4 integration suites
 cargo run --offline --release --bin apex-conformance -- vectors/conformance.json
 ```
 

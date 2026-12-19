@@ -245,6 +245,15 @@ fn write_json_string(s: &str, out: &mut String) {
     out.push('"');
 }
 
+/// Maximum nesting depth accepted by [`parse`].
+///
+/// A hostile document of 200 000 `[` bytes would otherwise recurse until the
+/// native stack overflows and aborts the process — an unrecoverable crash in
+/// a parser that is reachable from untrusted input. 64 is far beyond any
+/// protocol document (`conformance.json` nests 6 deep) and fails with an
+/// ordinary `Err` instead of killing the caller.
+const MAX_DEPTH: usize = 64;
+
 /// A tiny JSON parser (for reading the Python-generated conformance vectors).
 ///
 /// Deliberately minimal: objects, arrays, strings (with `\uXXXX` and the short
@@ -254,6 +263,7 @@ fn write_json_string(s: &str, out: &mut String) {
 struct Parser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 /// Parse a JSON document into `Json`.
@@ -265,6 +275,7 @@ pub fn parse(text: &str) -> Result<Json, String> {
     let mut p = Parser {
         bytes: text.as_bytes(),
         pos: 0,
+        depth: 0,
     };
     p.skip_ws();
     let v = p.value()?;
@@ -457,8 +468,24 @@ impl Parser<'_> {
         Ok(v)
     }
 
+    /// Enter one nesting level, refusing documents past [`MAX_DEPTH`].
+    fn close_depth(&mut self) -> Result<(), String> {
+        if self.depth >= MAX_DEPTH {
+            return Err(format!("JSON nesting exceeds {MAX_DEPTH} levels"));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
     fn array(&mut self) -> Result<Json, String> {
+        self.close_depth()?;
         self.expect(b'[')?;
+        let result = self.array_body();
+        self.depth -= 1;
+        result
+    }
+
+    fn array_body(&mut self) -> Result<Json, String> {
         let mut items = Vec::new();
         self.skip_ws();
         if self.peek() == Some(b']') {
@@ -477,7 +504,14 @@ impl Parser<'_> {
     }
 
     fn object(&mut self) -> Result<Json, String> {
+        self.close_depth()?;
         self.expect(b'{')?;
+        let result = self.object_body();
+        self.depth -= 1;
+        result
+    }
+
+    fn object_body(&mut self) -> Result<Json, String> {
         let mut map = BTreeMap::new();
         self.skip_ws();
         if self.peek() == Some(b'}') {
