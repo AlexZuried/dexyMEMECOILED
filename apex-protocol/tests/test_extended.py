@@ -498,6 +498,63 @@ class TestHardeningLimits(unittest.TestCase):
         self.assertFalse(outcome.valid)
         self.assertTrue(any("crossing book" in e for e in outcome.errors))
 
+    def test_receipt_verifier_fails_closed_on_missing_intents_and_totals(self):
+        """A missing intent, or a forged volume total, must never verify."""
+        import dataclasses
+        from apex_protocol.core.clearing.proof import build_receipt, verify_receipt
+        from apex_protocol.core.state.state_manager import DeterministicStateManager
+
+        engine = BatchAuctionEngine(batch_window_ms=200)
+        buy_key, buyer = generate_keypair()
+        sell_key, seller = generate_keypair()
+        buy = make_intent(buy_key, buyer, ActionType.BUY, TWO_THOUSAND_USDC,
+                          ONE_ETH, nonce=1)
+        sell = make_intent(sell_key, seller, ActionType.SELL, ONE_ETH,
+                           PRICE_1900_FP, nonce=2)
+        engine.add_intent(buy)
+        engine.add_intent(sell)
+        result = engine.compute_clearing_prices(engine.collect_intents(1000.0))
+        intents = {1: buy, 2: sell}
+
+        state = DeterministicStateManager()
+        delta = state.apply_batch(0, result.balance_changes, [1, 2], {})
+        receipt = build_receipt(result, delta.new_state_root)
+        self.assertTrue(verify_receipt(receipt, result, intents,
+                                       delta.new_state_root).valid)
+
+        # An empty intent map skips every limit check if the verifier treats a
+        # missing intent as "nothing to check". It must fail closed instead.
+        outcome = verify_receipt(receipt, result, {}, delta.new_state_root)
+        self.assertFalse(outcome.valid, "empty intent map must not verify")
+        self.assertTrue(any("unknown intent" in e for e in outcome.errors))
+
+        # A partial map (one intent withheld) must also fail closed.
+        outcome = verify_receipt(receipt, result, {1: buy}, delta.new_state_root)
+        self.assertFalse(outcome.valid)
+        self.assertTrue(any("unknown intent" in e for e in outcome.errors))
+
+        # A receipt that lies about its volume totals must be rejected even
+        # though prices, executions, and the state root are all correct.
+        lied = dataclasses.replace(receipt, total_base_volume=receipt.total_base_volume + 1)
+        outcome = verify_receipt(lied, result, intents, delta.new_state_root)
+        self.assertFalse(outcome.valid, "tampered base total must be rejected")
+        self.assertTrue(any("base volume" in e for e in outcome.errors))
+        lied = dataclasses.replace(receipt, total_quote_volume=receipt.total_quote_volume + 1)
+        outcome = verify_receipt(lied, result, intents, delta.new_state_root)
+        self.assertFalse(outcome.valid, "tampered quote total must be rejected")
+        self.assertTrue(any("quote volume" in e for e in outcome.errors))
+
+        # Forging the result's totals and rebuilding the receipt to match is
+        # caught by comparing the totals against the executions themselves.
+        forged_result = dataclasses.replace(
+            result, total_base_volume=result.total_base_volume + 1
+        )
+        forged_receipt = build_receipt(forged_result, delta.new_state_root)
+        outcome = verify_receipt(forged_receipt, forged_result, intents,
+                                 delta.new_state_root)
+        self.assertFalse(outcome.valid)
+        self.assertTrue(any("!= executions" in e for e in outcome.errors))
+
     def test_expired_intents_never_clear(self):
         engine = BatchAuctionEngine(batch_window_ms=200)
         key, addr = generate_keypair()

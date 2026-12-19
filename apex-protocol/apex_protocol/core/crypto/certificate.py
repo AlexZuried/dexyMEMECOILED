@@ -223,8 +223,10 @@ def verify_certificate(cert: ClearingCertificate,
     Merkle root recomputes; the intent/state roots match the caller's
     expectations when given; volumes are non-negative.
     """
-    if not cert.opened_prices and not cert.price_seals:
-        return True, ""  # empty book: vacuously valid
+    # An empty book is vacuously fine *for the price seals*, but not for
+    # anything else: the expected roots and the certificate's own Merkle root
+    # still have to match. Returning early here let an empty certificate
+    # "verify" against any intent/state root at all.
     for pair, price in cert.opened_prices.items():
         seal_obj = cert.price_seals.get(pair)
         if seal_obj is None:

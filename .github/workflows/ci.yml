@@ -52,7 +52,12 @@ jobs:
     # The README claims the Python reference needs exactly one dependency
     # (`cryptography`). Prove it: install nothing else and run the suite on the
     # stdlib runner plus the end-to-end script.
-    runs-on: ubuntu-latest
+    #
+    # Run on ubuntu-24.04 rather than ubuntu-latest: `ubuntu-latest` is 26.04,
+    # for which actions/setup-python has no 3.9 build, so the job would fail
+    # before installing anything. The old-LTS runner is the documented way to
+    # exercise the declared minimum without changing the minimum.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: apex-protocol

@@ -387,9 +387,10 @@ pub fn verify_certificate(
     expected_intent_root: Option<[u8; 32]>,
     expected_state_root: Option<[u8; 32]>,
 ) -> Result<(), String> {
-    if cert.opened_prices.is_empty() && cert.price_seals.is_empty() {
-        return Ok(());
-    }
+    // An empty book is vacuously fine *for the price seals*, but not for
+    // anything else: the expected roots and the certificate's own Merkle root
+    // still have to match. Returning Ok(()) here let an empty certificate
+    // "verify" against any intent/state root at all.
     for (pair, price) in &cert.opened_prices {
         let seal = cert
             .price_seals
