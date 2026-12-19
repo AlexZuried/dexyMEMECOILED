@@ -276,6 +276,7 @@ impl Claim {
                 l1_height,
                 l1_hash,
                 slot_id,
+                committee_seed,
                 ..
             } => {
                 if *l1_height < 0 || l1_hash.is_empty() {
@@ -288,6 +289,20 @@ impl Claim {
                 let derived = u64::from_be_bytes(first8);
                 if *slot_id != derived {
                     return Err("slot_id does not match l1 anchor".into());
+                }
+                // The committee seed picks who may decrypt the slot, so it is
+                // as load-bearing as the slot id: recompute it from the anchor
+                // instead of trusting the claimed value.
+                let seed_doc = Json::obj(vec![
+                    ("domain", Json::str("APEX-COMMITTEE")),
+                    ("epoch", Json::i64(*l1_height)),
+                    ("l1_hash", Json::str(&l1_hash.to_lowercase())),
+                ]);
+                let seed_digest = crate::sha256::sha256(&seed_doc.canonical());
+                let mut seed8 = [0u8; 8];
+                seed8.copy_from_slice(&seed_digest[..8]);
+                if *committee_seed != u64::from_be_bytes(seed8) {
+                    return Err("committee_seed does not match l1 anchor".into());
                 }
                 Ok(())
             }

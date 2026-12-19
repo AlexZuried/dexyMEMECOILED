@@ -63,7 +63,7 @@ apex-protocol-rust/
 ```bash
 export PATH=/path/to/rust/bin:$PATH     # rustc/cargo with no network needed
 cd apex-protocol-rust
-cargo test --offline                    # 56 tests across 4 integration suites
+cargo test --offline                    # 57 tests across 4 integration suites
 cargo run --offline --release --bin apex-conformance -- vectors/conformance.json
 ```
 

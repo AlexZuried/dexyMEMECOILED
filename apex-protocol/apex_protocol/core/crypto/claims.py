@@ -134,10 +134,24 @@ class SlotClaim(Claim):
             return False, "invalid l1 anchor"
         if self.slot_id != self._derived_slot_id():
             return False, "slot_id does not match l1 anchor"
+        # The committee seed picks who may decrypt the slot, so it is as
+        # load-bearing as the slot id: recompute it from the anchor rather than
+        # trusting the claimed value.
+        if self.committee_seed != self._derived_committee_seed():
+            return False, "committee_seed does not match l1 anchor"
         return True, ""
 
     def _derived_slot_id(self) -> int:
         payload = f"APEX-SLOT:{self.l1_hash.lower()}:{self.l1_height}".encode()
+        return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big")
+
+    def _derived_committee_seed(self, epoch_size: int = 1) -> int:
+        epoch = self.l1_height // epoch_size
+        payload = canonical_bytes({
+            'domain': 'APEX-COMMITTEE',
+            'epoch': epoch,
+            'l1_hash': self.l1_hash.lower(),
+        })
         return int.from_bytes(hashlib.sha256(payload).digest()[:8], "big")
 
 

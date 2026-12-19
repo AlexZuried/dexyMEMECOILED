@@ -58,20 +58,20 @@ cd apex-protocol-rust
 ```bash
 cd apex-protocol
 pip install cryptography                 # only dependency
-python -m unittest discover -s tests -t .   # 120 tests, stdlib runner
+python -m unittest discover -s tests -t .   # 124 tests, stdlib runner
 python scripts/devnet.py                 # end-to-end single-batch pipeline
 python scripts/bench.py                  # clearing / state / receipt timings
 python scripts/gen_vectors.py            # regenerate the Python conformance vectors
 python scripts/gen_rust_vectors.py       # regenerate the cross-implementation vectors
 ```
 
-If you also install `pytest`, `python -m pytest -q` runs the same 120 tests.
+If you also install `pytest`, `python -m pytest -q` runs the same 124 tests.
 
 ### Rust crate (from `apex-protocol-rust/`)
 
 ```bash
 cd apex-protocol-rust
-cargo test --offline                     # 56 tests across 4 integration suites
+cargo test --offline                     # 57 tests across 4 integration suites
 cargo run --offline --bin apex-conformance -- vectors/conformance.json
 ```
 
@@ -101,7 +101,7 @@ cargo build --offline --target wasm32-unknown-unknown --release
 ├── apex-protocol/             # Python reference implementation
 │   ├── apex_protocol/         # the protocol package
 │   ├── scripts/               # devnet, bench, vector generation
-│   ├── tests/                 # 120 tests + conformance vectors
+│   ├── tests/                 # 124 tests + conformance vectors
 │   └── docs/                  # THESIS, SPEC, THREAT_MODEL, ECONOMICS, ADRs/, design/
 └── apex-protocol-rust/        # zero-dependency Rust implementation
     ├── src/                   # sha256, json, commit, intent, slot, envelope,

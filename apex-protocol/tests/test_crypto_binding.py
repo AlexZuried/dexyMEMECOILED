@@ -29,6 +29,7 @@ from apex_protocol.core.crypto.capability import (
     mint_capability,
 )
 from apex_protocol.core.crypto.certificate import (
+    ClearingCertificate,
     PriceSeal,
     build_certificate,
     verify_certificate,
@@ -166,6 +167,20 @@ class TestClaims(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("slot_id", reason)
 
+    def test_slot_claim_rejects_forged_committee_seed(self):
+        """The committee seed picks who can decrypt the slot: it must be
+        recomputed from the L1 anchor, never taken on trust."""
+        slot = SlotContext(l1_height=5, l1_hash="ab" * 32, l1_timestamp=10.0)
+        claim = slot.claim()
+        self.assertTrue(claim.verify()[0])
+        forged = type(claim)(batch_id=-1, l1_height=5, l1_hash="ab" * 32,
+                             slot_id=claim.slot_id,
+                             committee_seed=claim.committee_seed + 1,
+                             window_ms=claim.window_ms)
+        ok, reason = forged.verify()
+        self.assertFalse(ok, "a forged committee seed must not verify")
+        self.assertIn("committee_seed", reason)
+
     def test_clearing_claim_root_changes_with_any_field(self):
         base = ClearingClaim(batch_id=1, asset_pair=BASE, clearing_price_fp=PRICE_1950_FP,
                              total_base_volume=1, total_quote_volume=2,
@@ -261,6 +276,26 @@ class TestClearingCertificate(unittest.TestCase):
         ok, reason = verify_certificate(cert, expected_state_root=b"\x00" * 32)
         self.assertFalse(ok)
         self.assertIn("state root", reason)
+
+    def test_empty_certificate_still_checks_roots_and_merkle(self):
+        """An empty book skips the price seals, not the bindings.
+
+        The verifier used to return early for an empty certificate, so one
+        with any roots at all "verified" against any expected root.
+        """
+        empty = ClearingCertificate(
+            batch_id=1, price_seals={}, opened_prices={},
+            intent_root=b"\x01" * 32, claim_root=b"\x02" * 32,
+            state_root=b"\x03" * 32,
+        )
+        ok, reason = verify_certificate(empty, expected_intent_root=b"\xff" * 32,
+                                        expected_state_root=b"\xee" * 32)
+        self.assertFalse(ok, "an empty certificate must not match wrong roots")
+        self.assertIn("intent root", reason)
+        # And its own Merkle root has to be the recomputed one.
+        ok, reason = verify_certificate(empty)
+        self.assertFalse(ok)
+        self.assertIn("merkle root", reason)
 
 
 class TestClearingCapability(unittest.TestCase):
@@ -369,6 +404,25 @@ class TestBatchAttestation(unittest.TestCase):
         ok, reason = verify_attestation(att, batch.intent_root(), sm.state_root)
         self.assertTrue(ok, reason)
         self.assertTrue(len(att.attest_root), 32)
+
+    def test_attestation_without_certificate_cannot_satisfy_expected_roots(self):
+        """Fail-closed: asking for root binding with no certificate is an error.
+
+        The checker used to skip the expected-root comparisons entirely when
+        ``certificate is None``, so an attestation with arbitrary roots
+        "verified" against whatever root the caller expected.
+        """
+        batch, result, sm, att, cert = self._build()
+        nocert = type(att)(batch_id=att.batch_id, claims=att.claims,
+                           certificate=None, chain_head=att.chain_head,
+                           attest_root=att.attest_root)
+        self.assertTrue(nocert.verify()[0])
+        ok, reason = verify_attestation(nocert, batch.intent_root(), sm.state_root)
+        self.assertFalse(ok, "expected roots with no certificate must fail closed")
+        self.assertIn("no certificate", reason)
+        # With no expectations, structural verification still succeeds.
+        ok, reason = verify_attestation(nocert)
+        self.assertTrue(ok, reason)
 
     def test_attestation_root_is_deterministic(self):
         a = self._build()[3]

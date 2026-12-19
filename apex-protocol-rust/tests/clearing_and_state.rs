@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 
+use apex_protocol::claims::ClaimBody;
 use apex_protocol::clearing::{compute_clearing, Batch, BatchAuctionEngine, ClearingResult};
 use apex_protocol::intent::{limit_price_fp, Action, TradingIntent, PRICE_SCALE};
 use apex_protocol::json::Json;
@@ -649,4 +650,15 @@ fn slot_context_derives_from_the_l1_anchor() {
     assert!(claim.verify().is_ok());
     assert_eq!(claim.kind(), "SLOT");
     assert_eq!(hex_encode(&claim.claim_root()).len(), 64);
+
+    // A forged committee seed must NOT verify: the seed picks who may decrypt
+    // the slot, so it is recomputed from the L1 anchor like the slot id.
+    let mut forged = claim.clone();
+    if let ClaimBody::Slot { committee_seed, .. } = &mut forged.body {
+        *committee_seed = committee_seed.wrapping_add(1);
+    }
+    let err = forged
+        .verify()
+        .expect_err("forged committee seed must not verify");
+    assert!(err.contains("committee_seed"), "unexpected error: {err}");
 }

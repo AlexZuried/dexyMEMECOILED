@@ -169,6 +169,18 @@ pub fn verify_receipt(
     if sha256(&result.state_delta).to_vec() != receipt.clearing_hash {
         errors.push("clearing hash mismatch".into());
     }
+    if receipt.total_base_volume != result.total_base_volume {
+        errors.push(format!(
+            "base volume mismatch: receipt={} result={}",
+            receipt.total_base_volume, result.total_base_volume
+        ));
+    }
+    if receipt.total_quote_volume != result.total_quote_volume {
+        errors.push(format!(
+            "quote volume mismatch: receipt={} result={}",
+            receipt.total_quote_volume, result.total_quote_volume
+        ));
+    }
 
     // ---- per-execution checks --------------------------------------------
     let mut per_pair_base: BTreeMap<(String, String), (u128, u128)> = BTreeMap::new();
@@ -187,17 +199,26 @@ pub fn verify_receipt(
                 ex.execution_price_fp
             ));
         }
-        if let Some(intent) = intents_by_id.get(&ex.intent_id) {
-            if ex.executed_amount == 0 {
-                errors.push(format!("non-positive fill on intent {}", ex.intent_id));
+        match intents_by_id.get(&ex.intent_id) {
+            None => {
+                // Fail closed: without the intent there is nothing to check the
+                // fill's limit against, so an execution for an unknown intent
+                // must not pass. (An empty map previously skipped every limit
+                // check.)
+                errors.push(format!("execution for unknown intent {}", ex.intent_id));
             }
-            let limit = limit_price_fp(intent);
-            if ex.action == Action::Buy {
-                if price > limit {
-                    errors.push(format!("buy intent {} filled above limit", ex.intent_id));
+            Some(intent) => {
+                if ex.executed_amount == 0 {
+                    errors.push(format!("non-positive fill on intent {}", ex.intent_id));
                 }
-            } else if price < limit {
-                errors.push(format!("sell intent {} filled below limit", ex.intent_id));
+                let limit = limit_price_fp(intent);
+                if ex.action == Action::Buy {
+                    if price > limit {
+                        errors.push(format!("buy intent {} filled above limit", ex.intent_id));
+                    }
+                } else if price < limit {
+                    errors.push(format!("sell intent {} filled below limit", ex.intent_id));
+                }
             }
         }
         let base_entry = per_pair_base.entry(pair.clone()).or_insert((0, 0));
@@ -225,6 +246,28 @@ pub fn verify_receipt(
                 "quote imbalance on {pair:?}: debits={debits} credits={credits}"
             ));
         }
+    }
+
+    // Volume totals must equal what the executions actually add up to.
+    let sum_base: u128 = per_pair_base
+        .values()
+        .map(|(buys, _)| *buys)
+        .fold(0u128, u128::saturating_add);
+    let sum_quote: u128 = per_pair_quote
+        .values()
+        .map(|(debits, _)| *debits)
+        .fold(0u128, u128::saturating_add);
+    if receipt.total_base_volume != sum_base {
+        errors.push(format!(
+            "base volume total {} != executions {sum_base}",
+            receipt.total_base_volume
+        ));
+    }
+    if receipt.total_quote_volume != sum_quote {
+        errors.push(format!(
+            "quote volume total {} != executions {sum_quote}",
+            receipt.total_quote_volume
+        ));
     }
 
     // ---- optimality + completeness ---------------------------------------

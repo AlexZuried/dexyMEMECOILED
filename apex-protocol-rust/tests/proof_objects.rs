@@ -235,6 +235,68 @@ fn receipt_binds_result_state_root_and_intent_set() {
     assert!(!bad.valid, "uniform price ≠ receipt price is caught");
 }
 
+#[test]
+fn receipt_verifier_fails_closed_on_missing_intents_and_volume_totals() {
+    let w = world();
+    let receipt = build_receipt(&w.result, w.state_root, None);
+    assert!(verify_receipt(&receipt, &w.result, &w.intents, &w.state_root).valid);
+
+    // 1. An empty intent map must NOT verify: without the intents there is
+    //    nothing to check each fill's limit against, so every limit check
+    //    would be skipped. This used to return valid = true.
+    let none: BTreeMap<i64, TradingIntent> = BTreeMap::new();
+    let bad = verify_receipt(&receipt, &w.result, &none, &w.state_root);
+    assert!(!bad.valid, "empty intent map must not verify");
+    assert!(
+        bad.errors.iter().any(|e| e.contains("unknown intent")),
+        "errors: {:?}",
+        bad.errors
+    );
+
+    // 2. A partial intent map (one intent withheld) must also fail closed.
+    let mut partial: BTreeMap<i64, TradingIntent> = w.intents.clone();
+    let dropped = *partial.keys().next().expect("non-empty");
+    partial.remove(&dropped);
+    assert!(!verify_receipt(&receipt, &w.result, &partial, &w.state_root).valid);
+
+    // 3. A receipt that lies about the batch's volume totals must fail, even
+    //    when the prices, executions, and state root are all correct.
+    let mut lied = receipt.clone();
+    lied.total_base_volume = receipt.total_base_volume.saturating_add(1);
+    let bad = verify_receipt(&lied, &w.result, &w.intents, &w.state_root);
+    assert!(!bad.valid, "tampered base total must be rejected");
+    assert!(
+        bad.errors.iter().any(|e| e.contains("base volume")),
+        "errors: {:?}",
+        bad.errors
+    );
+    let mut lied = receipt.clone();
+    lied.total_quote_volume = receipt.total_quote_volume.saturating_add(1);
+    let bad = verify_receipt(&lied, &w.result, &w.intents, &w.state_root);
+    assert!(!bad.valid, "tampered quote total must be rejected");
+    assert!(
+        bad.errors.iter().any(|e| e.contains("quote volume")),
+        "errors: {:?}",
+        bad.errors
+    );
+
+    // 4. Tampering the *result's* totals (and rebuilding the receipt to match)
+    //    is caught by comparing the totals with the executions themselves.
+    let mut res = w.result.clone();
+    res.total_base_volume = res.total_base_volume.saturating_add(1);
+    let forged = build_receipt(&res, w.state_root, None);
+    let bad = verify_receipt(&forged, &res, &w.intents, &w.state_root);
+    assert!(
+        !bad.valid,
+        "totals that disagree with executions must be rejected"
+    );
+    assert!(
+        bad.errors.iter().any(|e| e.contains("!= executions")),
+        "errors: {:?}",
+        bad.errors
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Price seals and certificates
 // ---------------------------------------------------------------------------
@@ -293,6 +355,19 @@ fn certificate_is_recomputable_and_binds_every_root() {
     // 4. A certificate against the wrong intent root / state root.
     assert!(verify_certificate(&cert, Some([7u8; 32]), Some(w.state_root)).is_err());
     assert!(verify_certificate(&cert, Some(intent_root), Some([7u8; 32])).is_err());
+
+    // 4b. An EMPTY certificate skips the price seals, not the bindings. The
+    //     verifier used to return Ok(()) early, so an empty certificate with
+    //     arbitrary roots "verified" against any expected root at all.
+    let mut empty = cert.clone();
+    empty.price_seals.clear();
+    empty.opened_prices.clear();
+    empty.merkle_root = empty.compute_merkle_root();
+    assert!(verify_certificate(&empty, Some([0xaa; 32]), Some(w.state_root)).is_err());
+    assert!(verify_certificate(&empty, Some(intent_root), Some([0xaa; 32])).is_err());
+    let mut empty_bad_merkle = empty.clone();
+    empty_bad_merkle.merkle_root[0] ^= 1;
+    assert!(verify_certificate(&empty_bad_merkle, None, None).is_err());
     // 5. The full check recomputes the clearing: a result with a bumped volume
     //    must not verify even if the certificate is internally consistent.
     let mut bumped = w.result.clone();

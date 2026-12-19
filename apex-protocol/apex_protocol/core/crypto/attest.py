@@ -224,15 +224,23 @@ def build_attestation(slot: SlotContext,
 def verify_attestation(attestation: BatchAttestation,
                        expected_intent_root: bytes = b"",
                        expected_state_root: bytes = b"") -> Tuple[bool, str]:
-    """Verify structure + every claim + the certificate's roots."""
+    """Verify structure + every claim + the certificate's roots.
+
+    Fail-closed: if the caller supplies an expected root, the attestation must
+    have a certificate to bind it to. Skipping the check when there is no
+    certificate let an attestation with arbitrary roots "verify" against
+    whatever root the caller expected.
+    """
     ok, reason = attestation.verify()
     if not ok:
         return False, reason
-    if expected_intent_root and attestation.certificate is not None:
-        if attestation.certificate.intent_root != expected_intent_root:
+    wants_root = bool(expected_intent_root) or bool(expected_state_root)
+    if wants_root and attestation.certificate is None:
+        return False, "attestation has no certificate to bind roots to"
+    if attestation.certificate is not None:
+        if expected_intent_root and attestation.certificate.intent_root != expected_intent_root:
             return False, "attestation intent root mismatch"
-    if expected_state_root and attestation.certificate is not None:
-        if attestation.certificate.state_root != expected_state_root:
+        if expected_state_root and attestation.certificate.state_root != expected_state_root:
             return False, "attestation state root mismatch"
     return True, ""
 

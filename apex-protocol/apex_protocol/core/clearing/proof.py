@@ -104,6 +104,9 @@ def verify_receipt(receipt: ClearingReceipt, result: ClearingResult,
        limit), at least one execution must exist; unmatched crossing intents
        are only allowed on the rationed side of the clearing price
     6. every filled intent's fill is positive and its limit is respected
+    7. every execution references a supplied intent (fail-closed: a missing
+       intent is an error, never a skipped check)
+    8. the receipt's volume totals match the result and the executions
     """
     errors: List[str] = []
 
@@ -115,6 +118,16 @@ def verify_receipt(receipt: ClearingReceipt, result: ClearingResult,
         errors.append("state root mismatch")
     if hashlib.sha256(result.state_delta).digest() != receipt.clearing_hash:
         errors.append("clearing hash mismatch")
+    if receipt.total_base_volume != result.total_base_volume:
+        errors.append(
+            f"base volume mismatch: receipt={receipt.total_base_volume} "
+            f"result={result.total_base_volume}"
+        )
+    if receipt.total_quote_volume != result.total_quote_volume:
+        errors.append(
+            f"quote volume mismatch: receipt={receipt.total_quote_volume} "
+            f"result={result.total_quote_volume}"
+        )
 
     per_pair_base: Dict[tuple, Dict[str, int]] = {}
     per_pair_quote: Dict[tuple, Dict[str, int]] = {}
@@ -128,7 +141,12 @@ def verify_receipt(receipt: ClearingReceipt, result: ClearingResult,
         if ex.execution_price_fp != price:
             errors.append(f"non-uniform price on {pair}: {ex.execution_price_fp} != {price}")
         intent = intents_by_id.get(ex.intent_id)
-        if intent is not None:
+        if intent is None:
+            # Fail closed: without the intent there is nothing to check the
+            # fill's limit against, so an execution for an unknown intent must
+            # not pass. (An empty map previously skipped every limit check.)
+            errors.append(f"execution for unknown intent {ex.intent_id}")
+        else:
             if ex.executed_amount <= 0:
                 errors.append(f"non-positive fill on intent {ex.intent_id}")
             if ex.action == ActionType.BUY:
@@ -154,6 +172,18 @@ def verify_receipt(receipt: ClearingReceipt, result: ClearingResult,
             errors.append(
                 f"quote imbalance on {pair}: debits={quotes['BUY']} credits={quotes['SELL']}"
             )
+
+    # Volume totals must equal what the executions actually add up to.
+    sum_base = sum(sides['BUY'] for sides in per_pair_base.values())
+    sum_quote = sum(quotes['BUY'] for quotes in per_pair_quote.values())
+    if receipt.total_base_volume != sum_base:
+        errors.append(
+            f"base volume total {receipt.total_base_volume} != executions {sum_base}"
+        )
+    if receipt.total_quote_volume != sum_quote:
+        errors.append(
+            f"quote volume total {receipt.total_quote_volume} != executions {sum_quote}"
+        )
 
     # ---- optimality: claimed price must maximize base volume on the book ----
     all_pairs = set(receipt.clearing_prices_fp) | set(per_pair_base)
