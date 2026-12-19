@@ -16,7 +16,7 @@ from typing import List, Dict, Optional, Tuple
 from collections import defaultdict
 import hashlib
 
-from ..intent.intent import TradingIntent, ActionType
+from ..intent.intent import TradingIntent, ActionType, IntentValidator
 from ..encoding import PRICE_SCALE, canonical_bytes
 
 
@@ -49,9 +49,10 @@ class Batch:
 
     def __post_init__(self):
         """Ensure intents are sorted deterministically (without mutating input)."""
+        # Priority (liquidation backstop) first, then stake desc, deadline, hash.
         self.intents = sorted(
             self.intents,
-            key=lambda i: (-i.stake_deposit, i.deadline, i.hash()),
+            key=lambda i: (not i.priority, -i.stake_deposit, i.deadline, i.hash()),
         )
 
     def hash(self) -> bytes:
@@ -63,6 +64,25 @@ class Batch:
             'intent_hashes': [i.hash().hex() for i in self.intents],
         }
         return hashlib.sha256(canonical_bytes(payload)).digest()
+
+    def intent_root(self) -> bytes:
+        """Merkle root over the batch's signed intents (``APEX-BATCH-LEAF``).
+
+        The leaves are the intents, keyed by their (domain-tagged) intent
+        hash, with the *canonical intent dict* as the value.  Anyone holding
+        the intent can prove it was in *this* batch without the whole batch.
+        """
+        from ..crypto.commit import MerkleTree
+        leaves = {i.hash().hex(): i.to_dict() for i in self.intents}
+        return MerkleTree(leaves, leaf_tag="APEX-BATCH-LEAF:",
+                          node_tag="APEX-BATCH-NODE:").root
+
+    def draw_beacon(self) -> bytes:
+        """Public randomness for this batch: derived from the batch's own
+        commitment, so it is fixed before any tie/rotation draw and
+        unpredictable to a solver choosing a bid."""
+        from ..crypto.commit import beacon
+        return beacon("APEX-BATCH-DRAW", self.hash())
 
 
 @dataclass
@@ -101,6 +121,27 @@ class ClearingResult:
         """Total base volume executed (single-counted)."""
         return self.total_base_volume
 
+    def clearing_claims(self) -> List:
+        """One ``ClearingClaim`` per cleared pair (lazy import)."""
+        from ..crypto.claims import ClearingClaim
+        claims = []
+        for pair, price in sorted(self.clearing_prices_fp.items()):
+            pair_execs = [e for e in self.executions if e.asset_pair == pair]
+            base_vol = sum(e.executed_amount for e in pair_execs
+                           if e.action == ActionType.BUY)
+            quote_vol = sum(e.quote_amount for e in pair_execs
+                            if e.action == ActionType.BUY)
+            claims.append(ClearingClaim(
+                batch_id=self.batch_id,
+                asset_pair=pair,
+                clearing_price_fp=price,
+                total_base_volume=base_vol,
+                total_quote_volume=quote_vol,
+                intent_root=b'',
+                state_root=b'',
+            ))
+        return claims
+
 
 class BatchAuctionEngine:
     """
@@ -110,10 +151,26 @@ class BatchAuctionEngine:
     and conserves value between buyers and sellers (integer arithmetic only).
     """
 
-    def __init__(self, batch_window_ms: int = 200):
+    def __init__(self, batch_window_ms: int = 200,
+                 max_intents_per_batch: Optional[int] = None,
+                 validator: Optional[IntentValidator] = None,
+                 min_price_fp: int = 1,
+                 state_root_provider=None):
         if batch_window_ms <= 0:
             raise ValueError("batch_window_ms must be positive")
+        if max_intents_per_batch is not None and max_intents_per_batch <= 0:
+            raise ValueError("max_intents_per_batch must be positive")
+        if min_price_fp <= 0:
+            raise ValueError("min_price_fp must be positive")
         self.batch_window = batch_window_ms / 1000.0
+        self.max_intents_per_batch = max_intents_per_batch
+        self.validator = validator
+        self.min_price_fp = min_price_fp
+        # Optional callable returning the current state root (e.g.
+        # ``lambda: state_manager.state_root``).  When set, Batch.state_root
+        # carries the real state root instead of the engine-local placeholder.
+        self.state_root_provider = state_root_provider
+        self.rejected_intents: List[Tuple[int, str]] = []
         self.pending_intents: List[TradingIntent] = []
         self.current_batch_id = 0
         self.last_batch_slot: Optional[int] = None
@@ -141,10 +198,32 @@ class BatchAuctionEngine:
             self.last_batch_slot = slot
             return None
 
+        # Gate intents at the slot boundary: expired intents never clear, and
+        # if a validator is attached, full stake/signature/nonce validation is
+        # enforced here (nonces consumed atomically for admitted intents).
+        admitted: List[TradingIntent] = []
+        for intent in self.pending_intents:
+            if intent.deadline < current_time:
+                self.rejected_intents.append((intent.intent_id, "deadline expired"))
+                continue
+            if self.validator is not None:
+                result = self.validator.validate_and_mark(intent, current_time)
+                if not result.valid:
+                    self.rejected_intents.append(
+                        (intent.intent_id, result.error_message or "invalid")
+                    )
+                    continue
+            admitted.append(intent)
+
+        if not admitted:
+            self.last_batch_slot = slot
+            self.pending_intents = []
+            return None
+
         creation_time = slot * self.batch_window
         batch = Batch(
             batch_id=self.current_batch_id,
-            intents=self.pending_intents,
+            intents=admitted,
             creation_time=creation_time,
             state_root=self._get_current_state_root(),
         )
@@ -154,9 +233,13 @@ class BatchAuctionEngine:
         self.last_batch_slot = slot
         return batch
 
-    def add_intent(self, intent: TradingIntent):
-        """Add an intent to the pending pool."""
+    def add_intent(self, intent: TradingIntent) -> bool:
+        """Add an intent to the pending pool; returns False if the pool is full."""
+        if (self.max_intents_per_batch is not None
+                and len(self.pending_intents) >= self.max_intents_per_batch):
+            return False
         self.pending_intents.append(intent)
+        return True
 
     def compute_clearing_prices(self, batch: Batch) -> ClearingResult:
         """
@@ -175,6 +258,7 @@ class BatchAuctionEngine:
             if intent.action == ActionType.BUY:
                 book['buys'].append((limit_price_fp(intent), intent))
             else:
+                # SELL and prioritized LIQUIDATE intents supply the sell side.
                 book['sells'].append((limit_price_fp(intent), intent))
 
         clearing_prices_fp: Dict[tuple, int] = {}
@@ -184,10 +268,18 @@ class BatchAuctionEngine:
         total_quote_volume = 0
 
         for pair, book in pair_books.items():
-            book['buys'].sort(key=lambda x: (-x[0], x[1].hash()))
-            book['sells'].sort(key=lambda x: (x[0], x[1].hash()))
+            # Price priority first; within a price level, liquidation
+            # backstop intents (priority=True) fill before ordinary intents.
+            book['buys'].sort(key=lambda x: (-x[0], not x[1].priority, x[1].hash()))
+            book['sells'].sort(key=lambda x: (x[0], not x[1].priority, x[1].hash()))
 
             clearing_price = self._find_clearing_price(book['buys'], book['sells'])
+
+            # Dust guard: refuse to clear a pair at a price below the configured
+            # floor.  This prevents 1-unit spam from bending a pair's price to
+            # zero (and corrupting TWAP / price history).
+            if clearing_price is not None and clearing_price < self.min_price_fp:
+                clearing_price = None
 
             if clearing_price is None:
                 for _, intent in book['buys']:
@@ -278,33 +370,63 @@ class BatchAuctionEngine:
     def _find_clearing_price(self, buys: List[Tuple[int, TradingIntent]],
                              sells: List[Tuple[int, TradingIntent]]) -> Optional[int]:
         """
-        Find the fixed-point clearing price that maximizes executed base volume.
+        Find the uniform clearing price that maximizes executed base volume
+        and is *side-neutral*.
 
-        Candidate prices are the distinct limit prices; ties are broken by
-        smaller supply/demand imbalance, then by the lower price (so the
-        result depends only on the book contents, never on insertion order).
-        Returns None if the books do not cross.
+        Demand(P) is the sum of eligible buy ``min_amount_out`` (capacity at P
+        equals ``min_amount_out`` because P <= the buy's limit) and is
+        non-increasing in P; supply(P) is the sum of eligible sell
+        ``amount_in`` and is non-decreasing in P.  Hence ``min(demand, supply)``
+        is unimodal and the set of prices achieving the maximum volume is an
+        interval ``[P_low, P_high]`` with candidate limit prices as endpoints.
+
+        Any price in that interval clears the same volume.  APEX picks the
+        **midpoint** ``(P_low + P_high) // 2``: the surplus split is symmetric
+        between buyers and sellers, instead of always landing on the lowest
+        (or highest) crossing price.  This also makes the result independent
+        of how a trader spells an equivalent limit.
         """
         if not buys or not sells:
             return None
 
-        best_price: Optional[int] = None
-        best_key: Optional[Tuple[int, int, int]] = None
+        buys_by_limit: Dict[int, int] = defaultdict(int)
+        for limit, intent in buys:
+            buys_by_limit[limit] += intent.min_amount_out
+        sells_by_limit: Dict[int, int] = defaultdict(int)
+        for limit, intent in sells:
+            sells_by_limit[limit] += intent.amount_in
 
-        candidates = sorted({p for p, _ in buys} | {p for p, _ in sells})
+        buy_limits_asc = sorted(buys_by_limit)
+        sell_limits_asc = sorted(sells_by_limit)
+        candidates = sorted(set(buy_limits_asc) | set(sell_limits_asc))
+
+        import bisect
+
+        buy_prefix = [0]
+        for limit in buy_limits_asc:
+            buy_prefix.append(buy_prefix[-1] + buys_by_limit[limit])
+        sell_prefix = [0]
+        for limit in sell_limits_asc:
+            sell_prefix.append(sell_prefix[-1] + sells_by_limit[limit])
+        total_buy = buy_prefix[-1]
+
+        best_volume = 0
+        volumes: Dict[int, int] = {}
         for price in candidates:
-            demand = self._buy_demand(buys, price)
-            supply = self._sell_supply(sells, price)
+            b_idx = bisect.bisect_left(buy_limits_asc, price)
+            s_idx = bisect.bisect_right(sell_limits_asc, price)
+            demand = total_buy - buy_prefix[b_idx]
+            supply = sell_prefix[s_idx]
             volume = min(demand, supply)
-            if volume <= 0:
-                continue
-            imbalance = abs(demand - supply)
-            key = (-volume, imbalance, price)
-            if best_key is None or key < best_key:
-                best_key = key
-                best_price = price
+            volumes[price] = volume
+            if volume > best_volume:
+                best_volume = volume
+        if best_volume <= 0:
+            return None
 
-        return best_price
+        max_candidates = [p for p in candidates if volumes[p] == best_volume]
+        p_low, p_high = min(max_candidates), max(max_candidates)
+        return (p_low + p_high) // 2
 
     @staticmethod
     def _buy_capacity(intent: TradingIntent, price_fp: int) -> int:
@@ -411,7 +533,15 @@ class BatchAuctionEngine:
         return canonical_bytes(payload)
 
     def _get_current_state_root(self) -> bytes:
-        """Placeholder state root (deterministic given engine state)."""
+        """Current state root: provider's root, or a deterministic engine-local root.
+
+        The fallback root commits only to engine-local state (batch id and
+        pending count) and is intended for standalone auction use; production
+        wires ``state_root_provider`` to the ``DeterministicStateManager`` so
+        ``Batch.state_root`` is the real post-previous-batch state root.
+        """
+        if self.state_root_provider is not None:
+            return self.state_root_provider()
         state_data = canonical_bytes({
             'batch_id': self.current_batch_id,
             'pending': len(self.pending_intents),

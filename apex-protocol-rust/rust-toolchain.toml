@@ -1,0 +1,8 @@
+[toolchain]
+# Pinned so CI and local builds agree on lints/diagnostics. Any stable
+# compiler >= 1.75 builds the crate (edition 2021, no unstable features);
+# 1.97.0 is the version the conformance vectors were generated and verified
+# against.
+channel = "1.97.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

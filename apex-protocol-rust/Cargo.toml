@@ -1,0 +1,78 @@
+[package]
+name = "apex-protocol"
+version = "0.3.0"
+edition = "2021"
+rust-version = "1.75"
+description = "APEX Protocol in Rust: the crypto IS the clearing. Zero-dependency, memory-safe second implementation of the Python reference, byte-compatible with its conformance vectors."
+license = "MIT"
+repository = "https://github.com/AlexZuried/dexyMEMECOILED"
+readme = "README.md"
+keywords = ["dex", "batch-auction", "mev", "cryptography", "settlement"]
+categories = ["cryptography::cryptocurrencies", "finance"]
+
+[lib]
+name = "apex_protocol"
+path = "src/lib.rs"
+
+[[bin]]
+name = "apex-conformance"
+path = "src/bin/conformance.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+overflow-checks = true
+debug-assertions = false
+
+[profile.test]
+overflow-checks = true
+
+# Deliberately NO dependencies. Everything here is std-only: SHA-256, Ed25519
+# verification is added behind the `ed25519` feature in a later milestone so
+# the core crate stays buildable offline, in a zkVM guest, and in wasm.
+[dependencies]
+
+[dev-dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unused_must_use = "deny"
+
+# Safety lints.  The crate is a reference implementation of consensus
+# arithmetic, so it is written in a deliberately boring style: no `unsafe`,
+# no panicking constructs outside `tests/`, no unchecked indexing, and no
+# unchecked arithmetic on consensus quantities.
+#
+# Two of the usual "safety" lints are intentionally NOT denied at crate level:
+#
+# * `clippy::arithmetic_side_effects`: the protocol *is* arithmetic.  Every
+#   consensus sum/product goes through `u128` with explicit `saturating_*`
+#   or `wrapping_*` calls (or is provably bounded by a vector-checked
+#   invariant); the parsing/formatting code uses plain `+`/`-` on lengths
+#   that cannot overflow.  We keep the lint at `warn` for new code, and the
+#   safety net is the test suite's `overflow-checks = true` in **both**
+#   debug and release plus the property tests in `tests/`.
+# * `clippy::indexing_slicing`: indexing appears in the SHA-256 compression
+#   function and the fixed-size codecs, where the indices are loop counters
+#   over constant-size arrays.  It is `warn`, not `deny`; no user input ever
+#   reaches an unchecked index in the consensus path (all of it is `Vec`
+#   iterators or `try_into`).
+#
+# Everything that can be denied without fighting the domain is denied below:
+# `unsafe_code`, `unwrap_used`, `expect_used`, `panic` (library only; the
+# conformance binary reports failures with `eprintln!` + exit code), and
+# `unused_must_use`.
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+nursery = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+arithmetic_side_effects = "warn"
+indexing_slicing = "warn"
+integer_division_remainder_used = "allow"

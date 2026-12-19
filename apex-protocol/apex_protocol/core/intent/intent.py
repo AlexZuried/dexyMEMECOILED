@@ -48,6 +48,7 @@ class TradingIntent:
     stake_deposit: int  # Anti-spam stake deposit
     signature: str  # Hex Ed25519 signature over signing_payload()
     nonce: int = 0  # Monotonic per trader, for replay prevention
+    priority: bool = False  # Liquidation / backstop intents get priority routing
 
     def __post_init__(self):
         """Structural validation (independent of wall-clock time)."""
@@ -69,8 +70,22 @@ class TradingIntent:
         return canonical_bytes(data)
 
     def hash(self) -> bytes:
-        """Compute deterministic hash of the intent."""
-        return hashlib.sha256(canonical_bytes(self.to_dict())).digest()
+        """Compute deterministic hash of the intent.
+
+        A domain tag is included so an intent hash can never collide with a
+        hash of the same fields in another context (e.g. a batch or bid hash).
+        """
+        return hashlib.sha256(b"APEX-INTENT" + canonical_bytes(self.to_dict())).digest()
+
+    def claim(self):
+        """IntentClaim: the signed intent as a self-verifying claim."""
+        from ..crypto.claims import IntentClaim
+        return IntentClaim(
+            batch_id=-1,
+            intent_hash=self.hash(),
+            trader=self.trader,
+            intent_signature=self.signature,
+        )
 
     def verify_signature(self, public_key: Optional[str] = None) -> bool:
         """Verify the intent signature against ``public_key`` (default: trader)."""
@@ -90,6 +105,7 @@ class TradingIntent:
             'stake_deposit': self.stake_deposit,
             'signature': self.signature,
             'nonce': self.nonce,
+            'priority': self.priority,
         }
 
     @classmethod
@@ -106,6 +122,7 @@ class TradingIntent:
             stake_deposit=data['stake_deposit'],
             signature=data['signature'],
             nonce=data.get('nonce', 0),
+            priority=bool(data.get('priority', False)),
         )
 
 

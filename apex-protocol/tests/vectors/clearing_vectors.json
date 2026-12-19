@@ -1,0 +1,96 @@
+{
+  "balance_changes": {
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+      "ETH": 1000000000000000000,
+      "USDC": -1950000000
+    },
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+      "ETH": -1000000000000000000,
+      "USDC": 1950000000
+    }
+  },
+  "batch_hash": "79a4ef9fb86f797a3218f7de2b6eb7b8c25ce3fbc5fe4b7dad4b35c31e2be802",
+  "clearing_prices_fp": {
+    "ETH/USDC": 1950000000
+  },
+  "executions": [
+    {
+      "action": "BUY",
+      "executed_amount": 1000000000000000000,
+      "execution_price_fp": 1950000000,
+      "intent_id": 1,
+      "quote_amount": 1950000000,
+      "trader": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "action": "SELL",
+      "executed_amount": 1000000000000000000,
+      "execution_price_fp": 1950000000,
+      "intent_id": 2,
+      "quote_amount": 1950000000,
+      "trader": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "intent_receipts": {
+    "1": {
+      "dict": {
+        "action": "BUY",
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "batch_id": 0,
+        "clearing_hash": "781a7d48bf13e01d7eec57e4d129d8c5d7adef35bdf5bd273d2073f3e25b2159",
+        "executed_amount": 1000000000000000000,
+        "execution_price_fp": 1950000000,
+        "intent_id": 1,
+        "quote_amount": 1950000000,
+        "solver": "solver-vector",
+        "state_root": "5aadcab2c4c9e05f9511d6078fa1841c6ec49e6ae885372a5e3016c58dbde69e",
+        "trader": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "digest": "8fc5c31ee0e4d989ce0619a573f949a95a82d68cc2516a077d57d72bee192d8b"
+    },
+    "2": {
+      "dict": {
+        "action": "SELL",
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "batch_id": 0,
+        "clearing_hash": "781a7d48bf13e01d7eec57e4d129d8c5d7adef35bdf5bd273d2073f3e25b2159",
+        "executed_amount": 1000000000000000000,
+        "execution_price_fp": 1950000000,
+        "intent_id": 2,
+        "quote_amount": 1950000000,
+        "solver": "solver-vector",
+        "state_root": "5aadcab2c4c9e05f9511d6078fa1841c6ec49e6ae885372a5e3016c58dbde69e",
+        "trader": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "digest": "ce49af5ad11660553a4766fb54fae830a70dcfe76cd21ed405ff2f45c8b54de3"
+    }
+  },
+  "receipt": {
+    "batch_id": 0,
+    "clearing_hash": "781a7d48bf13e01d7eec57e4d129d8c5d7adef35bdf5bd273d2073f3e25b2159",
+    "clearing_prices": [
+      {
+        "pair": [
+          "ETH",
+          "USDC"
+        ],
+        "price_fp": 1950000000
+      }
+    ],
+    "solver": "solver-vector",
+    "state_root": "5aadcab2c4c9e05f9511d6078fa1841c6ec49e6ae885372a5e3016c58dbde69e",
+    "total_base_volume": 1000000000000000000,
+    "total_quote_volume": 1950000000
+  },
+  "receipt_digest": "2e363aca962690c58728069d486cd5210da7789087af5bf9490679403ea65904",
+  "state_delta_sha256": "781a7d48bf13e01d7eec57e4d129d8c5d7adef35bdf5bd273d2073f3e25b2159",
+  "state_root": "5aadcab2c4c9e05f9511d6078fa1841c6ec49e6ae885372a5e3016c58dbde69e",
+  "total_base_volume": 1000000000000000000,
+  "total_quote_volume": 1950000000
+}

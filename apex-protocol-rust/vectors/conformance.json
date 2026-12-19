@@ -1,0 +1,413 @@
+{
+  "attestation": {
+    "attest_root": "2bc63415a2af2c8fa4972f9366187a3a90f31db8e01f70f68e52667f1b296ba1",
+    "batch_id": 0,
+    "chain_head": "063771165bd5217645654a9cb1b13d6c1afc38a65041a9ad9b4ff95ce860397d",
+    "claim_roots": [
+      "0722786db7a3f421381ed2a74b7849ac40312823183734d7ff47cccae582177c",
+      "9ce33e32bd0e786d12f223d72ddc36a2a8da40ca8da9631e33d8bcb31b11f2a3",
+      "f66b41e7a15610e425e70d91d006669352c94c7979ceb9b3f681645f550113c8",
+      "fd36d589893e361036280dbbdb83bdcb4f6191b4233dcf8de73d26b429e4f3b8",
+      "72c3123e9036f131f7c580863599d940bd7cbea38253181a406deeb594b14943",
+      "2e6caf27d718ce7e620432a5bc5f3629c9a891be8f86888875a85f919a892608",
+      "09eca33635b76ceae44fb3fce1059ec2d909a95e9614095282ff9cc1cfd1e11b",
+      "e9800163d71d9d1db9c1f03841b64ed62a3caf52d372a23cb9c4341d79b7dd7a",
+      "38cbae128a11c6a95b0c17981a50208798f690e82f8783a798c256ae65621e06",
+      "99957a87d6305989fd7c3c2e6d2fefdeaf3dc1f37d9c06517c2fb4e3fb0aca23"
+    ],
+    "claims": [
+      {
+        "batch_id": -1,
+        "claim_root": "0722786db7a3f421381ed2a74b7849ac40312823183734d7ff47cccae582177c",
+        "kind": "SLOT",
+        "payload": "{\"batch_id\":-1,\"body\":{\"committee_seed\":6865582093577806117,\"l1_hash\":\"abababababababababababababababababababababababababababababababab\",\"l1_height\":42,\"slot_id\":12146067757622067736,\"window_ms\":200},\"domain\":\"APEX-CLAIM\",\"kind\":\"SLOT\"}"
+      },
+      {
+        "batch_id": -1,
+        "claim_root": "9ce33e32bd0e786d12f223d72ddc36a2a8da40ca8da9631e33d8bcb31b11f2a3",
+        "kind": "INTENT",
+        "payload": "{\"batch_id\":-1,\"body\":{\"intent_hash\":\"5b98311b77248ad8b9178108bb36d7b3305b6b9ff778aa68fb08ab5b332cab76\",\"intent_signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"trader\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"},\"domain\":\"APEX-CLAIM\",\"kind\":\"INTENT\"}"
+      },
+      {
+        "batch_id": -1,
+        "claim_root": "f66b41e7a15610e425e70d91d006669352c94c7979ceb9b3f681645f550113c8",
+        "kind": "INTENT",
+        "payload": "{\"batch_id\":-1,\"body\":{\"intent_hash\":\"a04d2174d147599849debdac595901f1e7eef98be6fb9213a1f5a30d5f23b9bb\",\"intent_signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"trader\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},\"domain\":\"APEX-CLAIM\",\"kind\":\"INTENT\"}"
+      },
+      {
+        "batch_id": -1,
+        "claim_root": "fd36d589893e361036280dbbdb83bdcb4f6191b4233dcf8de73d26b429e4f3b8",
+        "kind": "INTENT",
+        "payload": "{\"batch_id\":-1,\"body\":{\"intent_hash\":\"cc29a8ca8118848ee62d737a2bd62d068a8cc94dc96e6982c3abea41ed44c6a3\",\"intent_signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"trader\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"},\"domain\":\"APEX-CLAIM\",\"kind\":\"INTENT\"}"
+      },
+      {
+        "batch_id": -1,
+        "claim_root": "72c3123e9036f131f7c580863599d940bd7cbea38253181a406deeb594b14943",
+        "kind": "INTENT",
+        "payload": "{\"batch_id\":-1,\"body\":{\"intent_hash\":\"df87d62796fd49979e28a7efffe70c2fa78b5c745b8ad25d4a876f037445e2b3\",\"intent_signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"trader\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"},\"domain\":\"APEX-CLAIM\",\"kind\":\"INTENT\"}"
+      },
+      {
+        "batch_id": -1,
+        "claim_root": "2e6caf27d718ce7e620432a5bc5f3629c9a891be8f86888875a85f919a892608",
+        "kind": "INTENT",
+        "payload": "{\"batch_id\":-1,\"body\":{\"intent_hash\":\"e44ac2a213366e80f13a5430fc27118afd99d34d3aafbc24d188b745994e1934\",\"intent_signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"trader\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"domain\":\"APEX-CLAIM\",\"kind\":\"INTENT\"}"
+      },
+      {
+        "batch_id": 0,
+        "claim_root": "09eca33635b76ceae44fb3fce1059ec2d909a95e9614095282ff9cc1cfd1e11b",
+        "kind": "CLEARING",
+        "payload": "{\"batch_id\":0,\"body\":{\"asset_pair\":[\"ETH\",\"USDC\"],\"clearing_price_fp\":1950000000,\"intent_root\":\"9ac44684df0b21bbeef4f2dc8f05753b18d294e7766203d2b6f548284d58eaef\",\"state_root\":\"175dfbe381c8d39c64934377e75870ff49f82f5972c2aba8f07e57ba3ef06d50\",\"total_base_volume\":1600000000000000000,\"total_quote_volume\":3120000000},\"domain\":\"APEX-CLAIM\",\"kind\":\"CLEARING\"}"
+      },
+      {
+        "batch_id": 0,
+        "claim_root": "e9800163d71d9d1db9c1f03841b64ed62a3caf52d372a23cb9c4341d79b7dd7a",
+        "kind": "NETTING",
+        "payload": "{\"batch_id\":0,\"body\":{\"gross_volume\":1600000000000000000,\"netting_ratio_bps\":10000,\"obligation_root\":\"5937fe4a353ac802824d5e1a8b8137a63f968f4f34211432a6746d1ec85ac585\",\"residual_count\":0},\"domain\":\"APEX-CLAIM\",\"kind\":\"NETTING\"}"
+      },
+      {
+        "batch_id": 0,
+        "claim_root": "38cbae128a11c6a95b0c17981a50208798f690e82f8783a798c256ae65621e06",
+        "kind": "STATE",
+        "payload": "{\"batch_id\":0,\"body\":{\"delta_hash\":\"035d33c43864a7eb76ddb381cf090acc5405ef2571c195fac1e6608fb29d96d9\",\"merkle_root\":\"88cc1a9335b8b880ce32e99127eedc56b8e0375997f1d62d6259140e899d4d8b\",\"new_root\":\"175dfbe381c8d39c64934377e75870ff49f82f5972c2aba8f07e57ba3ef06d50\",\"previous_root\":\"\"},\"domain\":\"APEX-CLAIM\",\"kind\":\"STATE\"}"
+      },
+      {
+        "batch_id": 0,
+        "claim_root": "99957a87d6305989fd7c3c2e6d2fefdeaf3dc1f37d9c06517c2fb4e3fb0aca23",
+        "kind": "RECEIPT",
+        "payload": "{\"batch_id\":0,\"body\":{\"component_roots\":[\"0722786db7a3f421381ed2a74b7849ac40312823183734d7ff47cccae582177c\",\"9ce33e32bd0e786d12f223d72ddc36a2a8da40ca8da9631e33d8bcb31b11f2a3\",\"f66b41e7a15610e425e70d91d006669352c94c7979ceb9b3f681645f550113c8\",\"fd36d589893e361036280dbbdb83bdcb4f6191b4233dcf8de73d26b429e4f3b8\",\"72c3123e9036f131f7c580863599d940bd7cbea38253181a406deeb594b14943\",\"2e6caf27d718ce7e620432a5bc5f3629c9a891be8f86888875a85f919a892608\",\"09eca33635b76ceae44fb3fce1059ec2d909a95e9614095282ff9cc1cfd1e11b\",\"e9800163d71d9d1db9c1f03841b64ed62a3caf52d372a23cb9c4341d79b7dd7a\",\"38cbae128a11c6a95b0c17981a50208798f690e82f8783a798c256ae65621e06\"]},\"domain\":\"APEX-CLAIM\",\"kind\":\"RECEIPT\"}"
+      }
+    ],
+    "kinds": [
+      "SLOT",
+      "INTENT",
+      "INTENT",
+      "INTENT",
+      "INTENT",
+      "INTENT",
+      "CLEARING",
+      "NETTING",
+      "STATE",
+      "RECEIPT"
+    ]
+  },
+  "certificate": {
+    "certificate_root": "7be8ba85a7afc80912a3a975622805f2eccb7e352f65aae9a3de17bd572b6050",
+    "claim_root": "9f4efb662704654bf9731dcab2d46177b96b4754d54c8fff8d26f2c846c1ba85",
+    "intent_root": "9ac44684df0b21bbeef4f2dc8f05753b18d294e7766203d2b6f548284d58eaef",
+    "merkle_root": "25677c0662a369abd15ca8dba9a30b94ee5f7dbfc80cb6683c2cd140ef17b841",
+    "netting_root": "5937fe4a353ac802824d5e1a8b8137a63f968f4f34211432a6746d1ec85ac585",
+    "opened_prices": {
+      "ETH/USDC": 1950000000
+    },
+    "seals": [
+      {
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "price_fp": 1950000000,
+        "sealed": "e74d40ad5a718a3416aa32e1c958f8075177f66f9795a892ad2ae7aef0f7c54a"
+      }
+    ],
+    "state_root": "175dfbe381c8d39c64934377e75870ff49f82f5972c2aba8f07e57ba3ef06d50",
+    "total_base_volume": 1600000000000000000,
+    "total_quote_volume": 3120000000
+  },
+  "clearing": {
+    "balance_changes": {
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+        "ETH": 900000000000000000,
+        "USDC": -1755000000
+      },
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+        "ETH": -1000000000000000000,
+        "USDC": 1950000000
+      },
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": {
+        "ETH": 700000000000000000,
+        "USDC": -1365000000
+      },
+      "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": {
+        "ETH": -600000000000000000,
+        "USDC": 1170000000
+      }
+    },
+    "batch_hash": "c17bb0c9c57014d63538690ed471159ac45d221ac5374e30da06d5918bc93358",
+    "batch_id": 0,
+    "clearing_prices_fp": {
+      "ETH/USDC": 1950000000
+    },
+    "collect_time_ms": 100000,
+    "creation_time_ms": 99800,
+    "draw_beacon": "4a18cbe92ba70be11ae177f83e2f8492b7ea38a9eeb142d51e8e3be6ffeae312",
+    "executions": [
+      {
+        "action": "BUY",
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "executed_amount": 700000000000000000,
+        "execution_price_fp": 1950000000,
+        "intent_id": 2,
+        "quote_amount": 1365000000,
+        "route": "INTERNAL",
+        "trader": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+        "action": "BUY",
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "executed_amount": 900000000000000000,
+        "execution_price_fp": 1950000000,
+        "intent_id": 1,
+        "quote_amount": 1755000000,
+        "route": "INTERNAL",
+        "trader": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "action": "SELL",
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "executed_amount": 600000000000000000,
+        "execution_price_fp": 1950000000,
+        "intent_id": 4,
+        "quote_amount": 1170000000,
+        "route": "INTERNAL",
+        "trader": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "action": "SELL",
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "executed_amount": 1000000000000000000,
+        "execution_price_fp": 1950000000,
+        "intent_id": 3,
+        "quote_amount": 1950000000,
+        "route": "INTERNAL",
+        "trader": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "intent_hashes": [
+      "5b98311b77248ad8b9178108bb36d7b3305b6b9ff778aa68fb08ab5b332cab76",
+      "a04d2174d147599849debdac595901f1e7eef98be6fb9213a1f5a30d5f23b9bb",
+      "cc29a8ca8118848ee62d737a2bd62d068a8cc94dc96e6982c3abea41ed44c6a3",
+      "df87d62796fd49979e28a7efffe70c2fa78b5c745b8ad25d4a876f037445e2b3",
+      "e44ac2a213366e80f13a5430fc27118afd99d34d3aafbc24d188b745994e1934"
+    ],
+    "intent_root": "9ac44684df0b21bbeef4f2dc8f05753b18d294e7766203d2b6f548284d58eaef",
+    "intents": [
+      {
+        "action": "SELL",
+        "amount_in": 500000000000000000,
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "deadline": 1000000000,
+        "intent_id": 5,
+        "min_amount_out": 1200000000,
+        "nonce": 5,
+        "priority": false,
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "stake_deposit": 100,
+        "trader": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+        "action": "SELL",
+        "amount_in": 1000000000000000000,
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "deadline": 1000000000,
+        "intent_id": 3,
+        "min_amount_out": 1900000000,
+        "nonce": 3,
+        "priority": false,
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "stake_deposit": 100,
+        "trader": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "action": "SELL",
+        "amount_in": 600000000000000000,
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "deadline": 1000000000,
+        "intent_id": 4,
+        "min_amount_out": 1100000000,
+        "nonce": 4,
+        "priority": false,
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "stake_deposit": 100,
+        "trader": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      {
+        "action": "BUY",
+        "amount_in": 1500000000,
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "deadline": 1000000000,
+        "intent_id": 2,
+        "min_amount_out": 700000000000000000,
+        "nonce": 2,
+        "priority": false,
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "stake_deposit": 100,
+        "trader": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+        "action": "BUY",
+        "amount_in": 2000000000,
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "deadline": 1000000000,
+        "intent_id": 1,
+        "min_amount_out": 1000000000000000000,
+        "nonce": 1,
+        "priority": false,
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "stake_deposit": 100,
+        "trader": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "state_delta_canonical": "{\"batch_id\":0,\"executions\":[{\"action\":\"BUY\",\"asset_pair\":[\"ETH\",\"USDC\"],\"executed_amount\":900000000000000000,\"execution_price_fp\":1950000000,\"intent_id\":1,\"quote_amount\":1755000000,\"route\":\"INTERNAL\",\"trader\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},{\"action\":\"BUY\",\"asset_pair\":[\"ETH\",\"USDC\"],\"executed_amount\":700000000000000000,\"execution_price_fp\":1950000000,\"intent_id\":2,\"quote_amount\":1365000000,\"route\":\"INTERNAL\",\"trader\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"},{\"action\":\"SELL\",\"asset_pair\":[\"ETH\",\"USDC\"],\"executed_amount\":1000000000000000000,\"execution_price_fp\":1950000000,\"intent_id\":3,\"quote_amount\":1950000000,\"route\":\"INTERNAL\",\"trader\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"},{\"action\":\"SELL\",\"asset_pair\":[\"ETH\",\"USDC\"],\"executed_amount\":600000000000000000,\"execution_price_fp\":1950000000,\"intent_id\":4,\"quote_amount\":1170000000,\"route\":\"INTERNAL\",\"trader\":\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"}]}",
+    "state_delta_sha256": "583df06c5eb11d3114041683e2a316470e603a723c4051f56bd4d08126cdee01",
+    "total_base_volume": 1600000000000000000,
+    "total_quote_volume": 3120000000,
+    "unmatched_intents": [
+      5
+    ]
+  },
+  "encoding": {
+    "price_scale": 1000000000000000000
+  },
+  "envelope": {
+    "ciphertext": "a50f22b0e2c00046592b22f9da6cd5ada9be51c01cccf0fc44",
+    "commitment": "1522f790790ec0086a86abe58e032f46f68e638614d55d88910bacd50032b06e",
+    "nonce": "07070707070707070707070707070707",
+    "plaintext": "617065782d656e76656c6f70652d636f6e666f726d616e6365",
+    "slot_id": 42,
+    "slot_secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+  },
+  "intent": {
+    "buy": {
+      "canonical": "{\"action\":\"BUY\",\"amount_in\":2000000000,\"asset_pair\":[\"ETH\",\"USDC\"],\"deadline\":1000000000,\"intent_id\":1,\"min_amount_out\":1000000000000000000,\"nonce\":1,\"priority\":false,\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"stake_deposit\":100,\"trader\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "dict": {
+        "action": "BUY",
+        "amount_in": 2000000000,
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "deadline": 1000000000,
+        "intent_id": 1,
+        "min_amount_out": 1000000000000000000,
+        "nonce": 1,
+        "priority": false,
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "stake_deposit": 100,
+        "trader": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "hash": "e44ac2a213366e80f13a5430fc27118afd99d34d3aafbc24d188b745994e1934",
+      "limit_price_fp": 2000000000
+    },
+    "sell": {
+      "canonical": "{\"action\":\"SELL\",\"amount_in\":1000000000000000000,\"asset_pair\":[\"ETH\",\"USDC\"],\"deadline\":1000000000,\"intent_id\":2,\"min_amount_out\":1900000000,\"nonce\":2,\"priority\":false,\"signature\":\"abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\",\"stake_deposit\":100,\"trader\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
+      "dict": {
+        "action": "SELL",
+        "amount_in": 1000000000000000000,
+        "asset_pair": [
+          "ETH",
+          "USDC"
+        ],
+        "deadline": 1000000000,
+        "intent_id": 2,
+        "min_amount_out": 1900000000,
+        "nonce": 2,
+        "priority": false,
+        "signature": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+        "stake_deposit": 100,
+        "trader": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "hash": "f41f1795d8eedb4bdede53213f5f5d5a42ccede5cafe727106a96bf1253ba6e1",
+      "limit_price_fp": 1900000000
+    }
+  },
+  "netting": {
+    "claim_root": "e9800163d71d9d1db9c1f03841b64ed62a3caf52d372a23cb9c4341d79b7dd7a",
+    "gross_volume": 1600000000000000000,
+    "netting_ratio_bps": 10000,
+    "obligation_root": "5937fe4a353ac802824d5e1a8b8137a63f968f4f34211432a6746d1ec85ac585",
+    "residual_count": 0
+  },
+  "slot": {
+    "claim_batch_id": -1,
+    "claim_kind": "SLOT",
+    "claim_payload": "{\"batch_id\":-1,\"body\":{\"committee_seed\":6865582093577806117,\"l1_hash\":\"abababababababababababababababababababababababababababababababab\",\"l1_height\":42,\"slot_id\":12146067757622067736,\"window_ms\":200},\"domain\":\"APEX-CLAIM\",\"kind\":\"SLOT\"}",
+    "claim_root": "0722786db7a3f421381ed2a74b7849ac40312823183734d7ff47cccae582177c",
+    "committee_seed_epoch1": 6865582093577806117,
+    "committee_seed_epoch5": 13988371281272409755,
+    "l1_hash": "abababababababababababababababababababababababababababababababab",
+    "l1_height": 42,
+    "l1_timestamp_ms": 100000,
+    "slot_id": 12146067757622067736,
+    "window_ms": 200
+  },
+  "state": {
+    "batch_id": 0,
+    "delta_canonical": "{\"balance_changes\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":{\"ETH\":900000000000000000,\"USDC\":-1755000000},\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\":{\"ETH\":-1000000000000000000,\"USDC\":1950000000},\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\":{\"ETH\":700000000000000000,\"USDC\":-1365000000},\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\":{\"ETH\":-600000000000000000,\"USDC\":1170000000}},\"batch_id\":0,\"intent_completions\":[1,2,3,4,5],\"new_state_root\":\"175dfbe381c8d39c64934377e75870ff49f82f5972c2aba8f07e57ba3ef06d50\",\"nonce_updates\":{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\":1,\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\":1,\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\":1,\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\":1},\"previous_state_root\":\"\",\"solver_stake_updates\":{},\"timestamp\":0.0}",
+    "exit_witness": {
+      "address": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "asset": "ETH",
+      "batch_id": 0,
+      "key": "balance:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:ETH",
+      "proof": "7b226b6579223a2262616c616e63653a616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613a455448222c22726f6f74223a2238386363316139333335623862383830636533326539393132376565646335366238653033373539393766316436326436323539313430653839396434643862222c227369626c696e6773223a5b7b2268617368223a2234326665353433346238646664323766623639373435346331636261633865353362356333636434326665326233383936346137336463653739343533383837222c2273696465223a227269676874227d2c7b2268617368223a2237353131373630343539393636626339383037663239653833366534386234306430323638626634363132313665636238346264373332386162666466623864222c2273696465223a227269676874227d2c7b2268617368223a2262656433393636633634316239316364383637636663306337663133353831363030386263626437643034363037333936643363376537646361323633373037222c2273696465223a227269676874227d2c7b2268617368223a2230303365306465626136396532616236353730613064316361303130373632343937653031383665313436373464653164643063383737303730363832323266222c2273696465223a227269676874227d2c7b2268617368223a2232616238353334616137386462303337636535336435343165666163666338353633656133303737363765333634363931363136633962666233336633393136222c2273696465223a227269676874227d5d7d",
+      "root": "88cc1a9335b8b880ce32e99127eedc56b8e0375997f1d62d6259140e899d4d8b",
+      "value": 900000000000000000
+    },
+    "merkle_keys": [
+      "balance:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:ETH",
+      "balance:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:USDC",
+      "balance:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:ETH",
+      "balance:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:USDC",
+      "balance:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc:ETH",
+      "balance:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc:USDC",
+      "balance:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd:ETH",
+      "balance:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd:USDC",
+      "completed:1",
+      "completed:2",
+      "completed:3",
+      "completed:4",
+      "completed:5",
+      "nonce:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "nonce:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "nonce:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "nonce:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    ],
+    "merkle_root": "88cc1a9335b8b880ce32e99127eedc56b8e0375997f1d62d6259140e899d4d8b",
+    "proof_hex": "7b226b6579223a2262616c616e63653a616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613a455448222c22726f6f74223a2238386363316139333335623862383830636533326539393132376565646335366238653033373539393766316436326436323539313430653839396434643862222c227369626c696e6773223a5b7b2268617368223a2234326665353433346238646664323766623639373435346331636261633865353362356333636434326665326233383936346137336463653739343533383837222c2273696465223a227269676874227d2c7b2268617368223a2237353131373630343539393636626339383037663239653833366534386234306430323638626634363132313665636238346264373332386162666466623864222c2273696465223a227269676874227d2c7b2268617368223a2262656433393636633634316239316364383637636663306337663133353831363030386263626437643034363037333936643363376537646361323633373037222c2273696465223a227269676874227d2c7b2268617368223a2230303365306465626136396532616236353730613064316361303130373632343937653031383665313436373464653164643063383737303730363832323266222c2273696465223a227269676874227d2c7b2268617368223a2232616238353334616137386462303337636535336435343165666163666338353633656133303737363765333634363931363136633962666233336633393136222c2273696465223a227269676874227d5d7d",
+    "proof_key": "balance:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:ETH",
+    "state_claim": {
+      "claim_root": "38cbae128a11c6a95b0c17981a50208798f690e82f8783a798c256ae65621e06",
+      "delta_hash": "035d33c43864a7eb76ddb381cf090acc5405ef2571c195fac1e6608fb29d96d9",
+      "merkle_root": "88cc1a9335b8b880ce32e99127eedc56b8e0375997f1d62d6259140e899d4d8b",
+      "new_root": "175dfbe381c8d39c64934377e75870ff49f82f5972c2aba8f07e57ba3ef06d50",
+      "previous_root": ""
+    },
+    "state_root": "175dfbe381c8d39c64934377e75870ff49f82f5972c2aba8f07e57ba3ef06d50"
+  }
+}
