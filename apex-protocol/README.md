@@ -11,7 +11,8 @@ provides a clock, a bulletin board, and a court — nothing else.
 > Normative rules: [docs/SPEC.md](docs/SPEC.md) ·
 > Trust assumptions: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) ·
 > Economics: [docs/ECONOMICS.md](docs/ECONOMICS.md) ·
-> How crypto is generated: [docs/design/CRYPTO_GENERATION.md](docs/design/CRYPTO_GENERATION.md)
+> How crypto is generated: [docs/design/CRYPTO_GENERATION.md](docs/design/CRYPTO_GENERATION.md) ·
+> Improvements & known defects: [docs/design/IMPROVEMENTS.md](docs/design/IMPROVEMENTS.md)
 
 ---
 
@@ -130,7 +131,7 @@ intents ≈ 1.3 ms, 500 intents ≈ 6.4 ms, receipt verification < 0.5 ms.
 | Solver execution engine / runner loop | **Stub** | `apex_protocol/solver/engine/`, `scripts/run_solver.py` |
 | Succinct clearing proof circuit | **Spec only** | `docs/design/CLEARING_PROOF.md` |
 | On-chain settlement + escape hatch | **Spec only** | `docs/design/BASED_ESCAPE_HATCH.md` |
-| Rust reference implementation (`apex-protocol-rust`) | **Implemented, byte-compatible** | `../apex-protocol-rust/` (zero deps, `#![forbid(unsafe_code)]`, 55 tests + vector parity) |
+| Rust reference implementation (`apex-protocol-rust`) | **Implemented, byte-compatible** | `../apex-protocol-rust/` (zero deps, `#![forbid(unsafe_code)]`, 56 tests + vector parity) |
 
 Full matrix and data-flow diagram: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Tests: `tests/test_core.py`, `tests/test_extended.py`, `tests/test_vectors.py`,

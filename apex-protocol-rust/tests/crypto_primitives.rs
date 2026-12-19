@@ -155,6 +155,25 @@ fn json_parse_roundtrip_and_errors() {
     assert!(parse("nul").is_err());
 }
 
+#[test]
+fn json_parser_rejects_deep_nesting_without_overflowing() {
+    // A hostile document of nested `[` would recurse until the native stack
+    // overflows and aborts the whole process (an unrecoverable crash, not an
+    // error). The parser must refuse past its depth limit with an ordinary
+    // `Err`, and must still accept documents nested within the limit.
+    let deep = format!("{}{}", "[".repeat(200_000), "]".repeat(200_000));
+    let err = parse(&deep).expect_err("deep nesting must be rejected");
+    assert!(err.contains("nesting"), "unexpected error: {err}");
+
+    // 60 levels is inside the limit and must still parse and round-trip.
+    let ok = format!("{}{}", "[".repeat(60), "]".repeat(60));
+    let parsed = parse(&ok).expect("60 levels should parse");
+    assert_eq!(
+        parse(&String::from_utf8(parsed.canonical()).expect("utf8")).expect("reparse"),
+        parsed
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Domain hashing, seals, beacons
 // ---------------------------------------------------------------------------

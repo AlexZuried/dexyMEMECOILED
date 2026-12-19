@@ -30,7 +30,6 @@ name: rust-ci
 
 on:
   push:
-    branches: [main, revert-2-main]
     paths:
       - "apex-protocol-rust/**"
       - "apex-protocol/scripts/gen_rust_vectors.py"
@@ -171,21 +170,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
         with:
           components: rustfmt, clippy
+
+      - name: toolchain pin agrees with rust-toolchain.toml
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned=$(python3 - <<'PY'
+          import re, pathlib
+          m = re.search(r'channel\s*=\s*"([^"]+)"', pathlib.Path("apex-protocol-rust/rust-toolchain.toml").read_text())
+          print(m.group(1) if m else "")
+          PY
+          )
+          if [ "$pinned" != "1.97.0" ]; then
+            echo "::error::rust-toolchain.toml pins '$pinned'; workflow actions pin 1.97.0 — keep them in sync"
+            exit 1
+          fi
+          rustc --version
+          cargo --version
 
       - name: cargo fmt --check
         working-directory: apex-protocol-rust
         run: cargo fmt --all -- --check
 
-      - name: cargo build (rustc lints: missing_docs, unused_must_use, forbid unsafe)
+      - name: "cargo build (rustc lints: missing_docs, unused_must_use, forbid unsafe)"
         working-directory: apex-protocol-rust
         run: |
           set -euo pipefail
           # A fresh target dir, so `Finished` lines cannot mask a cached build.
           cargo clean
-          cargo build --offline --all-targets 2>&1 | tee build.log
+          cargo build --offline --locked --all-targets 2>&1 | tee build.log
           if grep -E ': warning:' build.log; then
             echo "::error::rustc warnings are not allowed"
             exit 1
@@ -206,7 +222,7 @@ jobs:
           # fail this step on their own; the warning-level safety lints
           # (arithmetic_side_effects, indexing_slicing, casts) are summarised
           # so a regression is visible in the PR log.
-          cargo clippy --offline --all-targets --message-format short 2>&1 | tee clippy.log
+          cargo clippy --offline --locked --all-targets --message-format short 2>&1 | tee clippy.log
           # `tee` masks the exit status; re-check the log for hard errors.
           test "$(grep -c ': error' clippy.log || true)" -eq 0
           echo "--- clippy warning summary ---"
@@ -220,15 +236,55 @@ jobs:
           # The conformance binary and the integration tests carry explicit
           # `allow` attributes for unwrap/expect/panic because they are test
           # harnesses. The library itself must pass with those lints denied.
-          if grep -rnE '^\s*#!?\[allow' src --include='*.rs' | grep -v 'src/bin/conformance.rs'; then
-            echo "::error::allow attribute found in the library"
-            exit 1
-          fi
+          #
+          # A blanket "no #[allow] anywhere" grep is wrong twice over: the
+          # crate legitimately silences a handful of *non-safety* pedantic
+          # lints at two bounded sites, and grep cannot tell an `allow` on a
+          # formatting lint from one on a safety lint. Instead, parse every
+          # `allow(...)` in the library and require that:
+          #   * no safety lint (`unsafe_code`, `unwrap_used`, `expect_used`,
+          #     `panic`) is ever allowed, and
+          #   * every other allowed lint is on the explicit, documented list
+          #     below — each entry has an inline comment at its use site.
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          SAFETY = {
+              "unsafe_code", "clippy::unwrap_used", "clippy::expect_used",
+              "clippy::panic", "unwrap_used", "expect_used", "panic",
+          }
+          # Non-safety pedantic lints silenced at bounded, commented sites.
+          ALLOWED = {
+              "clippy::float_cmp",                 # py_floor_div parity (clearing.rs)
+              "clippy::arithmetic_side_effects",   # f64 snap in py_floor_div (clearing.rs)
+              "clippy::cast_possible_truncation",  # clamped float->int (clearing.rs, netting.rs)
+              "clippy::cast_sign_loss",            # clamped float->int (clearing.rs, netting.rs)
+              "clippy::cast_possible_wrap",        # clamped float->int (clearing.rs, netting.rs)
+          }
+
+          offenders = []
+          for path in sorted(pathlib.Path("src").rglob("*.rs")):
+              if str(path) == "src/bin/conformance.rs":
+                  continue
+              text = path.read_text()
+              for m in re.finditer(r"#!?\[allow\((.*?)\)\]", text, re.S):
+                  lints = [l.strip() for l in m.group(1).split(",") if l.strip()]
+                  for lint in lints:
+                      if lint in SAFETY:
+                          offenders.append((str(path), lint, "safety lint"))
+                      elif lint not in ALLOWED:
+                          offenders.append((str(path), lint, "not on the allowlist"))
+          if offenders:
+              for f, lint, why in offenders:
+                  print(f"::error::{f}: #[allow({lint})] ({why})")
+              sys.exit(1)
+          print("allow-attribute guard: OK")
+          PY
           # Lossy casts (`cast_possible_truncation`, `cast_sign_loss`,
           # `cast_possible_wrap`) are hard errors for the library, and every
           # remaining lossy float→int site is annotated in-source with a
           # comment explaining its clamp.
-          cargo clippy --offline --lib -- \
+          cargo clippy --offline --locked --lib -- \
             -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic \
             -D clippy::cast_possible_truncation -D clippy::cast_sign_loss \
             -D clippy::cast_possible_wrap
@@ -252,16 +308,16 @@ jobs:
         profile: [debug, release]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
 
       - name: cargo test (${{ matrix.profile }})
         working-directory: apex-protocol-rust
         run: |
           set -euo pipefail
           if [ "${{ matrix.profile }}" = "release" ]; then
-            cargo test --offline --release --lib --tests --bins
+            cargo test --offline --locked --release --lib --tests --bins
           else
-            cargo test --offline --lib --tests --bins
+            cargo test --offline --locked --lib --tests --bins
           fi
 
       - name: overflow checks are on in the release profile
@@ -294,10 +350,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
 
-      - name: install Python test deps (reference side only)
-        run: python3 -m pip install --disable-pip-version-check pytest
+      - name: install Python deps (reference side only)
+        run: python3 -m pip install --disable-pip-version-check cryptography pytest
 
       - name: regenerate vectors from the Python reference
         working-directory: apex-protocol
@@ -316,11 +372,11 @@ jobs:
 
       - name: cargo run apex-conformance (debug)
         working-directory: apex-protocol-rust
-        run: cargo run --offline --bin apex-conformance -- vectors/conformance.json
+        run: cargo run --offline --locked --bin apex-conformance -- vectors/conformance.json
 
       - name: cargo run apex-conformance (release)
         working-directory: apex-protocol-rust
-        run: cargo run --offline --release --bin apex-conformance -- vectors/conformance.json
+        run: cargo run --offline --locked --release --bin apex-conformance -- vectors/conformance.json
 
       - name: Python reference suite still passes
         working-directory: apex-protocol
@@ -334,13 +390,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
         with:
           targets: wasm32-unknown-unknown
 
       - name: cargo build --target wasm32-unknown-unknown --release
         working-directory: apex-protocol-rust
-        run: cargo build --offline --target wasm32-unknown-unknown --release
+        run: cargo build --offline --locked --target wasm32-unknown-unknown --release
 
       - name: no std filesystem/network in the library
         working-directory: apex-protocol-rust
@@ -362,7 +418,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
 
       - name: cargo metadata has no third-party packages
         working-directory: apex-protocol-rust

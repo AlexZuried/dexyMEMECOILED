@@ -57,8 +57,9 @@ USDC = 10**6
 
 
 # Deterministic stand-in for a trader signature.  These vectors exercise the
-# *structural* claim checks; signature verification is covered by the Python
-# suite and by the Rust Ed25519 tests (see src/ed25519.rs).
+# *structural* claim checks; real Ed25519 signature verification is covered by
+# the Python suite (tests/test_crypto_binding.py).  The Rust crate carries the
+# signature bytes unverified (Ed25519 is the one deferred primitive there).
 PLACEHOLDER_SIG = "ab" * 64
 
 
@@ -117,7 +118,7 @@ def main():
     proof = tree.proof(proof_key) if proof_key else b""
 
     witness = export_exit_witness(sm, "a" * 64, "ETH")
-    assert verify_exit_witness(witness, sm.state_root if False else bytes.fromhex(witness["root"]))
+    assert verify_exit_witness(witness, tree.root)
 
     # ---- 4. netting + certificate + attestation ----------------------------
     net = netting_claim(result.executions, 0)
