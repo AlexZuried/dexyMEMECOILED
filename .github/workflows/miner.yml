@@ -1,0 +1,63 @@
+name: Miner (WASM + APK)
+
+on:
+  push:
+    branches: [mining-testnet]
+    tags: ["miner-v*"]
+  pull_request:
+    paths: ["miner/**", "apex-protocol-rust/**", ".github/workflows/miner.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add wasm32-unknown-unknown --toolchain stable
+      - name: Test mining core
+        run: cargo +stable test --release --manifest-path miner/Cargo.toml
+      - name: Build WebAssembly
+        run: |
+          cargo +stable build --release --target wasm32-unknown-unknown --manifest-path miner/Cargo.toml
+          cp miner/target/wasm32-unknown-unknown/release/apex_miner.wasm miner/web/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Build APK
+        run: gradle -p miner/android --no-daemon assembleDebug
+      - name: Collect files
+        run: |
+          mkdir dist
+          cp miner/android/app/build/outputs/apk/debug/app-debug.apk dist/apex-testnet-miner.apk
+          (cd miner/web && zip -r ../../dist/apex-web-miner.zip .)
+          (cd dist && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apex-miner
+          path: dist/
+
+  # Public download: runs only when a miner-v* tag is pushed.
+  release:
+    if: startsWith(github.ref, 'refs/tags/miner-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apex-miner
+          path: dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --prerelease --title "Testnet miner $GITHUB_REF_NAME" --notes "Experimental testnet. Tokens have no monetary value. Debug-signed APK."
+        env:
+          GH_TOKEN: ${{ github.token }}

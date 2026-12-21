@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'">
+<title>APEX testnet miner</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 28rem; margin: 0 auto; padding: 16px; background: #fff; color: #111; }
+  @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } }
+  button { font-size: 1.2rem; padding: .7rem 1rem; width: 100%; margin: .5rem 0; }
+  .warn { border: 1px solid #b80; border-radius: 6px; padding: .6rem; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: .3rem 1rem; word-break: break-all; }
+  dd { margin: 0; }
+</style>
+</head>
+<body>
+<h1>APEX testnet miner</h1>
+<p class="warn"><strong>Experimental. These test tokens have no money value.</strong>
+They stay on this device and cannot be sent or sold. Mining uses battery and makes the device warm.
+Nothing runs until you press Start.</p>
+<label>CPU use: <output id="pct">25</output>%
+  <input id="power" type="range" min="5" max="100" step="5" value="25" style="width:100%"></label>
+<button id="toggle" disabled>Loading…</button>
+<dl>
+  <dt>Status</dt><dd id="status">stopped</dd>
+  <dt>Attempts/s</dt><dd id="rate">0</dd>
+  <dt>Blocks</dt><dd id="blocks">0</dd>
+  <dt>Balance</dt><dd><span id="balance">0</span> test APEX</dd>
+  <dt>Miner ID</dt><dd id="miner"></dd>
+  <dt>Last block</dt><dd id="tip">none</dd>
+</dl>
+<script src="app.js"></script>
+</body>
+</html>

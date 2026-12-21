@@ -1,0 +1,19 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "org.apex.miner"
+    compileSdk 35
+    defaultConfig {
+        applicationId "org.apex.miner"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "0.1.0"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // The app ships the exact files the browser miner uses (web/ plus the .wasm).
+    sourceSets { main { assets.srcDirs = ["../../web"] } }
+}
