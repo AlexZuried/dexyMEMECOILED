@@ -26,6 +26,18 @@ jobs:
         run: |
           cargo +stable build --release --target wasm32-unknown-unknown --manifest-path miner/Cargo.toml
           cp miner/target/wasm32-unknown-unknown/release/apex_miner.wasm miner/web/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test ledger server
+        run: node --test miner/server/ledger.test.js
+      - name: Point the app at your node
+        env:
+          NODE_URL: ${{ vars.NODE_URL }}
+        run: |
+          if [ -n "$NODE_URL" ]; then
+            echo "const NODE_URL = $(jq -Rn --arg u "$NODE_URL" '$u');" > miner/web/config.js
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -39,7 +51,7 @@ jobs:
         run: |
           mkdir dist
           cp miner/android/app/build/outputs/apk/debug/app-debug.apk dist/apex-testnet-miner.apk
-          (cd miner/web && zip -r ../../dist/apex-web-miner.zip .)
+          (cd miner && zip -r ../dist/apex-node.zip web server -x '*.test.js')
           (cd dist && sha256sum * > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

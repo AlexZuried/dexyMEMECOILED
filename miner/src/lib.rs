@@ -23,9 +23,9 @@ pub extern "C" fn input_push(byte: u32) {
     INPUT.with(|i| i.borrow_mut().push(byte as u8));
 }
 
-/// Try `count` nonces. Returns the winning nonce, or -1.
+/// Try `count` nonces for a ticket with `bits` leading zeros. Returns the winning nonce, or -1.
 #[no_mangle]
-pub extern "C" fn mine(height: u32, start: u32, count: u32) -> f64 {
+pub extern "C" fn mine(height: u32, start: u32, count: u32, bits: u32) -> f64 {
     INPUT.with(|input| {
         let input = input.borrow();
         let (Some(prev), Some(miner)) = (input.get(..32), input.get(32..)) else {
@@ -34,7 +34,7 @@ pub extern "C" fn mine(height: u32, start: u32, count: u32) -> f64 {
         let (Ok(prev), Ok(miner)) = (<[u8; 32]>::try_from(prev), std::str::from_utf8(miner)) else {
             return -1.0;
         };
-        match work::mine(&prev, miner, height.into(), start.into(), count.into()) {
+        match work::mine(&prev, miner, height.into(), start.into(), count.into(), bits) {
             Some((nonce, hash)) => {
                 OUTPUT.with(|o| *o.borrow_mut() = hash);
                 nonce as f64

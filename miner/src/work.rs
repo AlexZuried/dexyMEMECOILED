@@ -14,10 +14,6 @@ use apex_protocol::sha256::sha256_parts;
 
 /// Orders per synthetic batch.
 pub const ORDERS: usize = 16;
-/// Required leading zero bits of a winning ticket (fixed: no retargeting yet).
-pub const DIFFICULTY_BITS: u32 = 10;
-/// Test tokens per block.
-pub const REWARD: u64 = 50;
 
 /// The deterministic batch for one attempt.
 #[must_use]
@@ -117,10 +113,17 @@ pub fn leading_zero_bits(hash: &[u8; 32]) -> u32 {
 
 /// Try `count` nonces from `start`; returns the first winner.
 #[must_use]
-pub fn mine(prev: &[u8; 32], miner: &str, height: u64, start: u64, count: u64) -> Option<(u64, [u8; 32])> {
+pub fn mine(
+    prev: &[u8; 32],
+    miner: &str,
+    height: u64,
+    start: u64,
+    count: u64,
+    bits: u32,
+) -> Option<(u64, [u8; 32])> {
     (start..start.saturating_add(count)).find_map(|nonce| {
         ticket(prev, miner, height, nonce)
-            .filter(|t| leading_zero_bits(t) >= DIFFICULTY_BITS)
+            .filter(|t| leading_zero_bits(t) >= bits)
             .map(|t| (nonce, t))
     })
 }
@@ -153,9 +156,9 @@ mod tests {
 
     #[test]
     fn mined_block_verifies_and_is_bound_to_miner() {
-        let (nonce, hash) = mine(&PREV, "alice", 1, 0, 100_000).expect("block");
+        let (nonce, hash) = mine(&PREV, "alice", 1, 0, 100_000, 10).expect("block");
         assert_eq!(ticket(&PREV, "alice", 1, nonce), Some(hash));
-        assert!(leading_zero_bits(&hash) >= DIFFICULTY_BITS);
+        assert!(leading_zero_bits(&hash) >= 10);
         assert_ne!(ticket(&PREV, "mallory", 1, nonce), Some(hash));
     }
 }

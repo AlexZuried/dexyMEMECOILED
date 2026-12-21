@@ -3,33 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self' https:">
 <title>APEX testnet miner</title>
 <style>
   body { font-family: system-ui, sans-serif; max-width: 28rem; margin: 0 auto; padding: 16px; background: #fff; color: #111; }
   @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } }
-  button { font-size: 1.2rem; padding: .7rem 1rem; width: 100%; margin: .5rem 0; }
+  button, input, textarea { font: inherit; box-sizing: border-box; width: 100%; margin: .3rem 0; padding: .5rem; }
+  #toggle { font-size: 1.2rem; }
   .warn { border: 1px solid #b80; border-radius: 6px; padding: .6rem; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: .3rem 1rem; word-break: break-all; }
   dd { margin: 0; }
+  details { margin-top: 1rem; }
 </style>
 </head>
 <body>
 <h1>APEX testnet miner</h1>
-<p class="warn"><strong>Experimental. These test tokens have no money value.</strong>
-They stay on this device and cannot be sent or sold. Mining uses battery and makes the device warm.
-Nothing runs until you press Start.</p>
+<p class="warn"><strong>Experimental test coin with no money value.</strong>
+One server run by its operator keeps the ledger and can change or reset it.
+Mining uses battery and makes the device warm. Nothing runs until you press Start.</p>
+<label>Node address <input id="node" type="url" placeholder="https://your-node.example"></label>
 <label>CPU use: <output id="pct">25</output>%
-  <input id="power" type="range" min="5" max="100" step="5" value="25" style="width:100%"></label>
+  <input id="power" type="range" min="5" max="100" step="5" value="25"></label>
 <button id="toggle" disabled>Loading…</button>
 <dl>
-  <dt>Status</dt><dd id="status">stopped</dd>
+  <dt>Status</dt><dd id="status">connecting</dd>
   <dt>Attempts/s</dt><dd id="rate">0</dd>
-  <dt>Blocks</dt><dd id="blocks">0</dd>
-  <dt>Balance</dt><dd><span id="balance">0</span> test APEX</dd>
-  <dt>Miner ID</dt><dd id="miner"></dd>
-  <dt>Last block</dt><dd id="tip">none</dd>
+  <dt>Chain height</dt><dd id="height">–</dd>
+  <dt>Difficulty</dt><dd id="bits">–</dd>
+  <dt>Balance</dt><dd><span id="balance">–</span> test APEX</dd>
+  <dt>Your address</dt><dd id="address"></dd>
 </dl>
+<details><summary>Send coins</summary>
+  <form id="send">
+    <input id="to" placeholder="Recipient address" pattern="[0-9a-f]{64}" required>
+    <input id="amount" type="number" min="1" step="1" placeholder="Amount" required>
+    <button>Send</button>
+    <output id="sent"></output>
+  </form>
+</details>
+<details><summary>Back up or restore wallet</summary>
+  <p>Anyone with this secret key can spend your coins. If you lose it (uninstalling deletes it), the coins are gone.</p>
+  <textarea id="secret" rows="3" placeholder="Secret key"></textarea>
+  <button id="backup" type="button">Show my secret key</button>
+  <button id="restore" type="button">Restore from the key above</button>
+</details>
+<script src="config.js"></script>
+<script src="wallet.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
