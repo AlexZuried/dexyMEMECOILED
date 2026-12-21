@@ -1,330 +1,225 @@
 """
 APEX Protocol - Batch Auction Engine
 
-Deterministic batch auction implementation for fair order matching.
+Deterministic batch auction: intents are collected into time-window batches and
+cleared at one uniform price per asset pair (see ``core/matching``).
+
+``clear_batch`` is a *pure function* of the batch. That is what lets any node act
+as a watcher: re-running it reproduces the reference ("baseline") execution that
+solver bids are measured against.
 """
 
-from dataclasses import dataclass, field
-from typing import List, Dict, Optional, Tuple
 from collections import defaultdict
-import time
+from dataclasses import dataclass, field
+from fractions import Fraction
+from typing import Callable, Dict, List, Optional, Tuple
+import hashlib
+import json
 
-from ..intent.intent import TradingIntent, IntentCommitment, ActionType
+from ..intent.intent import ActionType, IntentCommitment, TradingIntent
+from ..matching.call_auction import Order, Side, clear_pair
+from .fees import DEFAULT_FEES, FeeSchedule
+from .settlement import executions_from_commitments
+from .types import Batch, Execution
 
+__all__ = ["Batch", "Execution", "ClearingResult", "clear_batch", "BatchAuctionEngine",
+           "GENESIS_STATE_ROOT"]
 
-@dataclass
-class Batch:
-    """
-    A collection of intents to be executed together.
-    
-    Batches are created at deterministic intervals (e.g., 200ms)
-    and processed through the batch auction mechanism.
-    """
-    batch_id: int
-    intents: List[TradingIntent]
-    creation_time: float
-    state_root: bytes  # Merkle root of state before batch
-    
-    def __post_init__(self):
-        """Ensure intents are sorted deterministically."""
-        # Sort by: stake (desc), timestamp (asc), hash (asc)
-        self.intents.sort(
-            key=lambda i: (-i.stake_deposit, i.deadline, i.hash())
-        )
-    
-    def hash(self) -> bytes:
-        """Compute deterministic hash of the batch."""
-        import hashlib
-        intent_hashes = b''.join(i.hash() for i in self.intents)
-        data = f"{self.batch_id}:{self.creation_time}:{self.state_root.hex()}".encode()
-        return hashlib.sha256(data + intent_hashes).digest()
-
-
-@dataclass
-class Execution:
-    """Represents a single intent execution."""
-    intent_id: int
-    trader: str
-    asset_pair: tuple
-    action: ActionType
-    executed_amount: int
-    execution_price: float
-    route: str
-    timestamp: float
+GENESIS_STATE_ROOT = b"\x00" * 32
 
 
 @dataclass
 class ClearingResult:
-    """Result of batch clearing computation."""
+    """Result of clearing a batch at uniform prices."""
     batch_id: int
     executions: List[Execution]
-    clearing_prices: Dict[tuple, float]  # asset_pair -> price
-    unmatched_intents: List[int]  # intent_ids that couldn't be matched
-    total_volume: int
-    state_delta: bytes  # Encoded state changes
+    clearing_prices: Dict[tuple, Fraction]  # asset_pair -> price (quote per base), exact
+    unmatched_intents: List[str]  # hashes of admissible intents that received no fill
+    rejected_intents: Dict[str, str]  # hash -> reason (never eligible for clearing)
+    volume_by_pair: Dict[tuple, int]  # base units traded
+    notional_by_pair: Dict[tuple, int]  # quote units traded (before fees)
+
+    def to_commitments(self) -> List[IntentCommitment]:
+        """The baseline execution expressed as solver commitments."""
+        return [IntentCommitment(e.intent_hash, e.base_amount, e.quote_amount, e.route)
+                for e in self.executions]
+
+    def result_hash(self) -> bytes:
+        """Canonical digest of the result; equal hashes mean identical executions."""
+        body = {
+            "batch_id": self.batch_id,
+            "executions": [
+                [e.intent_hash, e.base_amount, e.quote_amount, e.fee, e.route]
+                for e in self.executions
+            ],
+            "prices": [[list(p), f"{v.numerator}/{v.denominator}"]
+                       for p, v in sorted(self.clearing_prices.items())],
+        }
+        return hashlib.sha256(
+            b"APEX/clearing/v1\x00"
+            + json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        ).digest()
+
+
+def clear_batch(batch: Batch, fees: FeeSchedule = DEFAULT_FEES) -> ClearingResult:
+    """
+    Clear a batch: one uniform price per pair, maximum executable volume.
+
+    Pure and deterministic: the result depends only on the batch's contents, not on
+    the order intents arrived in, the wall clock, or the machine.
+    """
+    orders_by_pair: Dict[tuple, List[Order]] = defaultdict(list)
+    rejected: Dict[str, str] = {}
+
+    for intent in batch.intents:
+        if intent.action not in (ActionType.BUY, ActionType.SELL):
+            rejected[intent.hash_hex] = f"unsupported action {intent.action.value}"
+            continue
+        orders_by_pair[intent.asset_pair].append(Order(
+            key=intent.hash_hex,
+            side=Side(intent.action.value),
+            quantity=intent.quantity,
+            limit=intent.limit_price,
+            priority=(-intent.stake_deposit, intent.deadline, intent.hash_hex),
+        ))
+
+    prices: Dict[tuple, Fraction] = {}
+    volume: Dict[tuple, int] = {}
+    notional: Dict[tuple, int] = {}
+    commitments: List[IntentCommitment] = []
+
+    for pair in sorted(orders_by_pair):
+        cleared = clear_pair(orders_by_pair[pair])
+        if cleared.price is None:
+            continue
+        prices[pair] = cleared.price
+        volume[pair] = cleared.volume
+        notional[pair] = sum(f.quote_amount for f in cleared.fills if f.side == Side.BUY)
+        for fill in cleared.fills:
+            if fill.quote_amount <= 0:
+                # Sub-unit-price dust: a fill that would move zero quote is dropped.
+                # The settling solver absorbs the (at most a few units of) base imbalance.
+                continue
+            commitments.append(IntentCommitment(
+                fill.key, fill.base_amount, fill.quote_amount, "INTERNAL"))
+
+    executions = executions_from_commitments(batch, commitments, fees)
+    filled = {e.intent_hash for e in executions}
+    unmatched = [i.hash_hex for i in batch.intents
+                 if i.hash_hex not in filled and i.hash_hex not in rejected]
+
+    return ClearingResult(
+        batch_id=batch.batch_id,
+        executions=executions,
+        clearing_prices=prices,
+        unmatched_intents=unmatched,
+        rejected_intents=rejected,
+        volume_by_pair=volume,
+        notional_by_pair=notional,
+    )
 
 
 class BatchAuctionEngine:
     """
-    Deterministic batch auction engine.
-    
-    Implements uniform price clearing to maximize executed volume
-    while maintaining price consistency across all participants.
+    Collects intents into batches and clears them.
+
+    Intents that receive no fill stay in the pool until they expire (use
+    :meth:`requeue_unmatched`). An intent that is *partially* filled is considered
+    complete: the unfilled remainder lapses (immediate-or-cancel semantics).
     """
-    
-    def __init__(self, batch_window_ms: int = 200):
-        self.batch_window = batch_window_ms / 1000.0  # Convert to seconds
+
+    def __init__(self, batch_window_ms: int = 200,
+                 state_root_provider: Optional[Callable[[], bytes]] = None,
+                 fees: FeeSchedule = DEFAULT_FEES):
+        self.batch_window_ms = batch_window_ms
+        self.batch_window = batch_window_ms / 1000.0  # seconds
+        self.fees = fees
+        self._state_root_provider = state_root_provider or (lambda: GENESIS_STATE_ROOT)
         self.pending_intents: List[TradingIntent] = []
+        self._pending_hashes = set()
         self.current_batch_id = 0
         self.last_batch_time = 0.0
-        self.price_history: Dict[tuple, List[Tuple[float, float]]] = defaultdict(list)  # pair -> [(time, price)]
-    
+        # pair -> [(batch creation time in ms, clearing price)]
+        self.price_history: Dict[tuple, List[Tuple[int, Fraction]]] = defaultdict(list)
+
+    def add_intent(self, intent: TradingIntent) -> bool:
+        """Add an intent to the pending pool. Returns False for a duplicate."""
+        h = intent.hash_hex
+        if h in self._pending_hashes:
+            return False
+        self._pending_hashes.add(h)
+        self.pending_intents.append(intent)
+        return True
+
     def collect_intents(self, current_time: float) -> Optional[Batch]:
         """
-        Collect intents into deterministic batches.
-        
-        Uses time-window batching with deterministic ordering.
-        Returns a batch if the window has closed and there are intents.
+        Cut a batch if the window has closed. Expired intents are dropped. The batch
+        timestamp is aligned to the window boundary, so two honest nodes cutting the
+        same window agree on it.
         """
-        # Wait for batch window to close
         if current_time - self.last_batch_time < self.batch_window:
             return None
-        
-        if not self.pending_intents:
-            self.last_batch_time = current_time
+
+        live = [i for i in self.pending_intents if i.deadline >= current_time]
+        self.last_batch_time = current_time
+        if not live:
+            self.pending_intents = []
+            self._pending_hashes = set()
             return None
-        
-        # Create batch (intents already sorted in Batch.__post_init__)
+
+        creation_ms = int(current_time * 1000) // self.batch_window_ms * self.batch_window_ms
         batch = Batch(
             batch_id=self.current_batch_id,
-            intents=self.pending_intents.copy(),
-            creation_time=self.last_batch_time,
-            state_root=self._get_current_state_root()
+            intents=live,
+            creation_time_ms=creation_ms,
+            state_root=self._state_root_provider(),
         )
-        
-        # Reset for next batch
         self.current_batch_id += 1
         self.pending_intents = []
-        self.last_batch_time = current_time
-        
+        self._pending_hashes = set()
         return batch
-    
-    def add_intent(self, intent: TradingIntent):
-        """Add an intent to the pending pool."""
-        self.pending_intents.append(intent)
-    
+
     def compute_clearing_prices(self, batch: Batch) -> ClearingResult:
-        """
-        Compute uniform clearing prices using batch auction mechanism.
-        
-        Maximizes executed volume while maintaining price consistency.
-        All matched orders execute at the same clearing price per pair.
-        """
-        # Group intents by asset pair
-        pair_books: Dict[tuple, Dict[str, List]] = defaultdict(
-            lambda: {'buys': [], 'sells': []}
-        )
-        
+        """Clear ``batch`` at uniform prices and record the prices in the history."""
+        result = clear_batch(batch, self.fees)
+        for pair, price in result.clearing_prices.items():
+            self.price_history[pair].append((batch.creation_time_ms, price))
+        return result
+
+    def requeue_unmatched(self, batch: Batch, result: ClearingResult, current_time: float):
+        """Put intents that received no fill back into the pool (if not yet expired)."""
+        unmatched = set(result.unmatched_intents)
         for intent in batch.intents:
-            book = pair_books[intent.asset_pair]
-            if intent.action == ActionType.BUY:
-                # Max price trader willing to pay
-                max_price = intent.amount_in / intent.min_amount_out
-                book['buys'].append((max_price, intent))
-            else:
-                # Min price trader willing to accept
-                min_price = intent.min_amount_out / intent.amount_in
-                book['sells'].append((min_price, intent))
-        
-        clearing_prices = {}
-        executions = []
-        unmatched_intents = []
-        total_volume = 0
-        
-        for pair, book in pair_books.items():
-            # Sort buys descending, sells ascending
-            book['buys'].sort(key=lambda x: -x[0])
-            book['sells'].sort(key=lambda x: x[0])
-            
-            # Find clearing price where supply meets demand
-            clearing_price = self._find_clearing_price(book['buys'], book['sells'])
-            
-            if clearing_price is None:
-                # No crossing point - all intents unmatched
-                for _, intent in book['buys']:
-                    unmatched_intents.append(intent.intent_id)
-                for _, intent in book['sells']:
-                    unmatched_intents.append(intent.intent_id)
-                continue
-            
-            clearing_prices[pair] = clearing_price
-            
-            # Generate executions at uniform price
-            cumulative_buy = 0
-            cumulative_sell = 0
-            
-            # Process buys
-            for buy_price, buy_intent in book['buys']:
-                if buy_price >= clearing_price:
-                    exec_amount = min(
-                        buy_intent.amount_in,
-                        buy_intent.min_amount_out * clearing_price
-                    )
-                    executions.append(Execution(
-                        intent_id=buy_intent.intent_id,
-                        trader=buy_intent.trader,
-                        asset_pair=buy_intent.asset_pair,
-                        action=buy_intent.action,
-                        executed_amount=int(exec_amount),
-                        execution_price=clearing_price,
-                        route='INTERNAL',
-                        timestamp=batch.creation_time
-                    ))
-                    cumulative_buy += exec_amount
-                    total_volume += exec_amount
-                else:
-                    unmatched_intents.append(buy_intent.intent_id)
-            
-            # Process sells
-            for sell_price, sell_intent in book['sells']:
-                if sell_price <= clearing_price:
-                    exec_amount = min(
-                        sell_intent.amount_in,
-                        sell_intent.min_amount_out / clearing_price
-                    )
-                    executions.append(Execution(
-                        intent_id=sell_intent.intent_id,
-                        trader=sell_intent.trader,
-                        asset_pair=sell_intent.asset_pair,
-                        action=sell_intent.action,
-                        executed_amount=int(exec_amount),
-                        execution_price=clearing_price,
-                        route='INTERNAL',
-                        timestamp=batch.creation_time
-                    ))
-                    cumulative_sell += exec_amount
-                    total_volume += exec_amount
-                else:
-                    unmatched_intents.append(sell_intent.intent_id)
-            
-            # Record price for history
-            self.price_history[pair].append((batch.creation_time, clearing_price))
-        
-        # Compute state delta (simplified - in production would be full state diff)
-        state_delta = self._compute_state_delta(executions)
-        
-        return ClearingResult(
-            batch_id=batch.batch_id,
-            executions=executions,
-            clearing_prices=clearing_prices,
-            unmatched_intents=unmatched_intents,
-            total_volume=total_volume,
-            state_delta=state_delta
-        )
-    
-    def _find_clearing_price(self, buys: List[Tuple[float, TradingIntent]], 
-                             sells: List[Tuple[float, TradingIntent]]) -> Optional[float]:
-        """
-        Find single clearing price that maximizes executed volume.
-        
-        Returns None if no crossing point exists (highest buy < lowest sell).
-        """
-        if not buys or not sells:
-            return None
-        
-        # Check if highest buy >= lowest sell
-        if buys[0][0] < sells[0][0]:
-            return None  # No overlap
-        
-        # Build cumulative demand and supply curves
-        cumulative_buy_volume = 0
-        cumulative_sell_volume = 0
-        
-        buy_idx = 0
-        sell_idx = 0
-        
-        # Find the crossing point
-        while buy_idx < len(buys) and sell_idx < len(sells):
-            buy_price, buy_intent = buys[buy_idx]
-            sell_price, sell_intent = sells[sell_idx]
-            
-            if buy_price < sell_price:
-                break
-            
-            # Add volume at this price level
-            buy_vol = min(buy_intent.amount_in, buy_intent.min_amount_out * buy_price)
-            sell_vol = min(sell_intent.amount_in, sell_intent.min_amount_out / sell_price)
-            
-            cumulative_buy_volume += buy_vol
-            cumulative_sell_volume += sell_vol
-            
-            # Move to next order
-            if cumulative_buy_volume > cumulative_sell_volume:
-                sell_idx += 1
-            else:
-                buy_idx += 1
-        
-        # Return the price at the crossing point
-        # Deterministic tie-breaking: use sell price (conservative)
-        if sell_idx < len(sells):
-            return sells[min(sell_idx, len(sells)-1)][0]
-        elif buy_idx < len(buys):
-            return buys[buy_idx][0]
-        else:
-            return sells[-1][0]
-    
-    def _compute_state_delta(self, executions: List[Execution]) -> bytes:
-        """
-        Compute state delta from executions.
-        
-        In production, this would generate a compact encoding of
-        all balance changes for inclusion in the state tree.
-        """
-        import json
-        delta = {
-            'executions': len(executions),
-            'volume': sum(e.executed_amount for e in executions),
-            'timestamp': time.time()
-        }
-        return json.dumps(delta, sort_keys=True).encode()
-    
-    def _get_current_state_root(self) -> bytes:
-        """
-        Get current state root hash.
-        
-        In production, this would compute the Merkle root of the
-        full application state.
-        """
-        import hashlib
-        # Placeholder - in production would be actual state root
-        state_data = f"batch:{self.current_batch_id}:pending:{len(self.pending_intents)}"
-        return hashlib.sha256(state_data.encode()).digest()
-    
-    def get_last_price(self, asset_pair: tuple, window_seconds: float = 3600.0) -> Optional[float]:
-        """Get the last clearing price for an asset pair within the time window."""
-        current_time = time.time()
-        prices = self.price_history.get(asset_pair, [])
-        
-        # Find most recent price within window
-        for t, price in reversed(prices):
-            if current_time - t <= window_seconds:
+            if intent.hash_hex in unmatched and intent.deadline >= current_time:
+                self.add_intent(intent)
+
+    def get_last_price(self, asset_pair: tuple, now: float,
+                       window_seconds: float = 3600.0) -> Optional[Fraction]:
+        """Most recent clearing price for the pair within the window ending at ``now``."""
+        now_ms = int(now * 1000)
+        for t_ms, price in reversed(self.price_history.get(asset_pair, [])):
+            if now_ms - t_ms <= window_seconds * 1000:
                 return price
-        
         return None
-    
-    def get_twap_price(self, asset_pair: tuple, window_seconds: float = 3600.0) -> Optional[float]:
-        """Calculate time-weighted average price for an asset pair."""
-        current_time = time.time()
-        prices = self.price_history.get(asset_pair, [])
-        
-        if not prices:
+
+    def get_twap_price(self, asset_pair: tuple, now: float,
+                       window_seconds: float = 3600.0) -> Optional[Fraction]:
+        """
+        Time-weighted average clearing price over the window ending at ``now``: each
+        price is weighted by how long it was the latest price.
+        """
+        now_ms = int(now * 1000)
+        points = [(t, p) for t, p in self.price_history.get(asset_pair, [])
+                  if now_ms - t <= window_seconds * 1000]
+        if not points:
             return None
-        
-        # Filter to window
-        window_prices = [(t, p) for t, p in prices if current_time - t <= window_seconds]
-        
-        if not window_prices:
-            return None
-        
-        # Simple TWAP (in production would weight by time intervals)
-        return sum(p for _, p in window_prices) / len(window_prices)
+        weighted = Fraction(0)
+        total = 0
+        for idx, (t, price) in enumerate(points):
+            end = points[idx + 1][0] if idx + 1 < len(points) else max(now_ms, t)
+            duration = end - t
+            weighted += price * duration
+            total += duration
+        if total == 0:
+            return points[-1][1]
+        return weighted / total

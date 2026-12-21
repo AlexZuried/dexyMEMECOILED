@@ -26,7 +26,6 @@ APEX is a production-grade decentralized exchange (DEX) architecture achieving ~
 
 ## Directory Structure
 
-- `contracts/` - Smart contracts for settlement and disputes
 - `core/` - Core protocol logic
   - `batch/` - Batch auction engine
   - `matching/` - Order matching algorithms
@@ -66,26 +65,28 @@ State = snapshot + deterministic deltas. Fully reconstructible from event logs.
 
 ## Getting Started
 
-### Prerequisites
-- Python 3.9+
-- Node.js 18+ (for frontend)
-- Rust (optional, for performance-critical components)
-
-### Installation
-
 ```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Run tests
-python -m pytest tests/
-
-# Start a solver node
-python scripts/run_solver.py
-
-# Start a relayer node
-python scripts/run_relayer.py
+pip install -r requirements-dev.txt
+python -m pytest           # run the tests
+python scripts/demo.py     # one batch: intents -> clearing -> settlement -> watcher -> replay
 ```
+
+`scripts/run_solver.py` and `scripts/run_relayer.py` are placeholders with no networking yet.
+
+## Implementation Status
+
+| Component | Status |
+|-----------|--------|
+| Signed intents (Ed25519), stake and nonce checks | Implemented |
+| Uniform-price batch clearing (integer / exact fractions) | Implemented |
+| Fees (0.04% per side), settlement, Merkle state, replay | Implemented |
+| Solver bidding, watcher re-execution, challenge and slashing | Implemented, in-process model |
+| P2P gossip, relayers, liquidation, monitoring | Not implemented |
+| On-chain contracts, deposits and withdrawals | Not implemented |
+
+Known limits: no custody or on-chain settlement, so this cannot hold real funds; a partial
+fill completes the intent (the remainder lapses); relayer fees pool in one account with no
+per-relayer payout.
 
 ## Incentive Model
 
@@ -128,4 +129,4 @@ MIT
 
 ## Contributing
 
-See [CONTRIBUTING.md](docs/CONTRIBUTING.md) for contribution guidelines.
+Open a pull request.

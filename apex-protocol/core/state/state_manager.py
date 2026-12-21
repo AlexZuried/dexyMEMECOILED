@@ -1,350 +1,346 @@
 """
 APEX Protocol - Deterministic State Management
 
-State reconstruction from snapshots and event logs without traditional database.
+State is held in memory and is fully reconstructible from an append-only event log
+(optionally accelerated by compressed snapshots). There is no database.
+
+Determinism rules enforced here:
+* integers only; no wall-clock reads (callers pass timestamps in);
+* one code path (:meth:`_commit`) applies a batch both live and during replay, so
+  the two can never diverge;
+* every replayed delta is checked against the state root recorded when it was
+  first applied.
+
+The state root is a real Merkle root (``core/state/merkle.py``) over the balances,
+solver stakes, completed-intent hashes and the last batch id.
 """
 
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any, Tuple
-import hashlib
-import json
-import time
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
 from collections import OrderedDict
+import json
+import zlib
+
+from .merkle import MerkleProof, build_proof, merkle_root, verify_proof
+
+MAX_SNAPSHOTS = 10
+
+
+def _canonical(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
 
 
 @dataclass
 class StateDelta:
     """
-    Represents changes to state from a single batch.
-    
+    Changes to state from a single batch.
+
     Designed for compact storage and deterministic replay.
     """
     batch_id: int
-    timestamp: float
+    timestamp_ms: int
     balance_changes: Dict[str, Dict[str, int]]  # address -> {asset -> delta}
-    intent_completions: List[int]  # completed intent IDs
+    intent_completions: List[str]  # hashes of completed intents
     solver_stake_updates: Dict[str, int]  # solver -> new stake
     previous_state_root: bytes
-    new_state_root: bytes = field(default_factory=lambda: b'')
-    
+    new_state_root: bytes = b''
+
     def serialize(self) -> bytes:
-        """Serialize delta to bytes for storage."""
-        data = {
+        return _canonical({
             'batch_id': self.batch_id,
-            'timestamp': self.timestamp,
+            'timestamp_ms': self.timestamp_ms,
             'balance_changes': self.balance_changes,
             'intent_completions': self.intent_completions,
             'solver_stake_updates': self.solver_stake_updates,
-            'previous_state_root': self.previous_state_root.hex()
-        }
-        return json.dumps(data, sort_keys=True).encode()
-    
+            'previous_state_root': self.previous_state_root.hex(),
+            'new_state_root': self.new_state_root.hex(),
+        })
+
     @classmethod
     def deserialize(cls, data: bytes) -> 'StateDelta':
-        """Deserialize delta from bytes."""
         obj = json.loads(data.decode())
         return cls(
             batch_id=obj['batch_id'],
-            timestamp=obj['timestamp'],
+            timestamp_ms=obj['timestamp_ms'],
             balance_changes=obj['balance_changes'],
             intent_completions=obj['intent_completions'],
             solver_stake_updates=obj['solver_stake_updates'],
-            previous_state_root=bytes.fromhex(obj['previous_state_root'])
+            previous_state_root=bytes.fromhex(obj['previous_state_root']),
+            new_state_root=bytes.fromhex(obj['new_state_root']),
         )
 
 
 @dataclass
 class CompressedSnapshot:
-    """
-    Compressed state snapshot for fast sync.
-    
-    Created periodically (every N batches) to enable fast state reconstruction.
-    """
+    """Full state at ``height``, zlib-compressed, for fast sync."""
     height: int
-    timestamp: float
+    timestamp_ms: int
     state_root: bytes
     compressed_data: bytes
-    merkle_proofs: Dict[str, bytes]  # key -> proof
-    
+
     def serialize(self) -> bytes:
-        """Serialize snapshot for storage/transmission."""
-        data = {
+        return _canonical({
             'height': self.height,
-            'timestamp': self.timestamp,
+            'timestamp_ms': self.timestamp_ms,
             'state_root': self.state_root.hex(),
             'compressed_data': self.compressed_data.hex(),
-            'merkle_proofs': {k: v.hex() for k, v in self.merkle_proofs.items()}
-        }
-        return json.dumps(data, sort_keys=True).encode()
-    
+        })
+
     @classmethod
     def deserialize(cls, data: bytes) -> 'CompressedSnapshot':
-        """Deserialize snapshot from bytes."""
         obj = json.loads(data.decode())
         return cls(
             height=obj['height'],
-            timestamp=obj['timestamp'],
+            timestamp_ms=obj['timestamp_ms'],
             state_root=bytes.fromhex(obj['state_root']),
             compressed_data=bytes.fromhex(obj['compressed_data']),
-            merkle_proofs={k: bytes.fromhex(v) for k, v in obj['merkle_proofs'].items()}
         )
 
 
 class DeterministicStateManager:
     """
-    Manages protocol state without traditional database.
-    
+    Manages protocol state without a database.
+
     Key properties:
-    - State is fully reconstructible from event logs
-    - Snapshots enable fast sync
-    - All operations are deterministic
-    - No floating-point inconsistencies
+    - state is fully reconstructible from the event log
+    - snapshots enable fast sync and are verified against their Merkle root
+    - all operations are deterministic (integers only, no clock reads)
+    - with ``enforce_solvency`` (default) no balance may ever go negative
     """
-    
-    def __init__(self, snapshot_interval: int = 10000):
+
+    def __init__(self, snapshot_interval: int = 10000, enforce_solvency: bool = True):
         self.snapshot_interval = snapshot_interval
-        self.current_batch_id = 0
-        self.state_root = b''
-        
-        # In-memory state (rebuilt from snapshots on restart)
+        self.enforce_solvency = enforce_solvency
+        self.current_batch_id = -1  # -1: no batch applied yet
         self.balances: Dict[str, Dict[str, int]] = {}  # address -> {asset -> balance}
-        self.nonces: Dict[str, int] = {}  # address -> nonce
         self.solver_stakes: Dict[str, int] = {}  # solver -> stake
-        self.completed_intents: set = set()  # Set of executed intent IDs
-        
-        # Event log (append-only)
-        self.event_log: List[Tuple[int, bytes]] = []  # (batch_id, serialized_event)
-        
-        # Snapshot cache
-        self.snapshots: OrderedDict[int, CompressedSnapshot] = OrderedDict()
-    
-    def apply_batch(self, batch_id: int, 
+        self.completed_intents: set = set()  # hashes of executed intents
+        self.state_root = self.compute_state_root()
+
+        self.event_log: List[Tuple[int, bytes]] = []  # (batch_id, serialized StateDelta)
+        self.snapshots: "OrderedDict[int, CompressedSnapshot]" = OrderedDict()
+
+    # ------------------------------------------------------------------ applying
+
+    def apply_batch(self, batch_id: int,
                     balance_changes: Dict[str, Dict[str, int]],
-                    intent_completions: List[int],
-                    solver_stake_updates: Dict[str, int]) -> StateDelta:
+                    intent_completions: List[str],
+                    solver_stake_updates: Dict[str, int],
+                    timestamp_ms: int = 0) -> StateDelta:
         """
-        Apply batch execution results to state.
-        
-        Creates a state delta and updates the state root.
+        Apply a batch's results. Atomic: on any error (non-increasing batch id, an
+        intent completed twice, a balance that would go negative) nothing changes.
         """
+        latest_logged = self.event_log[-1][0] if self.event_log else -1
+        if self.current_batch_id < latest_logged:
+            raise ValueError("state is behind the event log; reconstruct to the latest batch first")
+        if batch_id <= self.current_batch_id:
+            raise ValueError(f"batch_id {batch_id} is not newer than {self.current_batch_id}")
+
         previous_root = self.state_root
-        
-        # Apply balance changes
-        for address, changes in balance_changes.items():
-            if address not in self.balances:
-                self.balances[address] = {}
-            for asset, delta in changes.items():
-                current = self.balances[address].get(asset, 0)
-                self.balances[address][asset] = current + delta
-        
-        # Update nonces (simplified - would track per-intent in production)
-        for address in balance_changes.keys():
-            self.nonces[address] = self.nonces.get(address, 0) + 1
-        
-        # Update solver stakes
-        for solver, new_stake in solver_stake_updates.items():
-            self.solver_stakes[solver] = new_stake
-        
-        # Mark intents as completed
-        for intent_id in intent_completions:
-            self.completed_intents.add(intent_id)
-        
-        # Create state delta
         delta = StateDelta(
             batch_id=batch_id,
-            timestamp=time.time(),
+            timestamp_ms=timestamp_ms,
             balance_changes=balance_changes,
-            intent_completions=intent_completions,
+            intent_completions=list(intent_completions),
             solver_stake_updates=solver_stake_updates,
-            previous_state_root=previous_root
+            previous_state_root=previous_root,
         )
-        
-        # Compute new state root
-        delta.new_state_root = self.compute_state_root()
-        self.state_root = delta.new_state_root
-        
-        # Append to event log
+        self._commit(delta)
+        delta.new_state_root = self.state_root
+
         self.event_log.append((batch_id, delta.serialize()))
-        
-        # Create snapshot if needed
         if batch_id % self.snapshot_interval == 0:
-            self.create_snapshot(batch_id)
-        
-        self.current_batch_id = batch_id
-        
+            self.create_snapshot(batch_id, timestamp_ms)
         return delta
-    
+
+    def _check(self, delta: StateDelta) -> Dict[Tuple[str, str], int]:
+        """Validate ``delta`` against current state; return the new balance of every touched cell."""
+        if len(set(delta.intent_completions)) != len(delta.intent_completions):
+            raise ValueError("duplicate intent in completions")
+        for intent_hash in delta.intent_completions:
+            if intent_hash in self.completed_intents:
+                raise ValueError(f"intent already completed: {intent_hash[:12]}")
+        updates: Dict[Tuple[str, str], int] = {}
+        for address, changes in delta.balance_changes.items():
+            for asset, change in changes.items():
+                new = self.balances.get(address, {}).get(asset, 0) + change
+                if new < 0 and self.enforce_solvency:
+                    raise ValueError(f"insufficient {asset} balance for {address[:12]}")
+                updates[(address, asset)] = new
+        return updates
+
+    def _commit(self, delta: StateDelta):
+        """The single code path that mutates state (live application and replay)."""
+        updates = self._check(delta)
+        for (address, asset), balance in updates.items():
+            if balance == 0:
+                self.balances.get(address, {}).pop(asset, None)
+                if address in self.balances and not self.balances[address]:
+                    del self.balances[address]
+            else:
+                self.balances.setdefault(address, {})[asset] = balance
+        for solver, stake in delta.solver_stake_updates.items():
+            if stake:
+                self.solver_stakes[solver] = stake
+            else:
+                self.solver_stakes.pop(solver, None)
+        self.completed_intents.update(delta.intent_completions)
+        self.current_batch_id = delta.batch_id
+        self.state_root = self.compute_state_root()
+
+    # ------------------------------------------------------------------- roots
+
+    def _leaves(self) -> Dict[str, str]:
+        """Canonical key/value view of the whole state (zero entries omitted)."""
+        leaves: Dict[str, str] = {}
+        for address, assets in self.balances.items():
+            for asset, amount in assets.items():
+                if amount:
+                    leaves[json.dumps(["balance", address, asset])] = str(amount)
+        for solver, stake in self.solver_stakes.items():
+            if stake:
+                leaves[json.dumps(["stake", solver])] = str(stake)
+        for intent_hash in self.completed_intents:
+            leaves[json.dumps(["done", intent_hash])] = "1"
+        leaves[json.dumps(["meta", "last_batch"])] = str(self.current_batch_id)
+        return leaves
+
     def compute_state_root(self) -> bytes:
+        """Merkle root of the current state. Same state always yields the same root."""
+        return merkle_root(self._leaves())
+
+    def preview_root(self, balance_changes: Dict[str, Dict[str, int]],
+                     intent_completions: List[str],
+                     solver_stake_updates: Dict[str, int],
+                     batch_id: Optional[int] = None) -> bytes:
         """
-        Compute Merkle root of current state.
-        
-        Deterministic: same state always produces same root.
+        The root that *would* result from applying the given changes, without
+        mutating anything. Raises ``ValueError`` where ``apply_batch`` would.
         """
-        # Serialize state deterministically
-        state_data = {
-            'balances': dict(sorted(
-                (addr, dict(sorted(assets.items()))) 
-                for addr, assets in self.balances.items()
-            )),
-            'nonces': dict(sorted(self.nonces.items())),
-            'solver_stakes': dict(sorted(self.solver_stakes.items())),
-            'completed_intents_count': len(self.completed_intents),
-            'batch_id': self.current_batch_id
-        }
-        
-        state_json = json.dumps(state_data, sort_keys=True)
-        return hashlib.sha256(state_json.encode()).digest()
-    
-    def create_snapshot(self, batch_id: int) -> CompressedSnapshot:
-        """
-        Create compressed state snapshot.
-        
-        Snapshots enable fast sync by avoiding full replay from genesis.
-        """
-        # Serialize full state
-        state_data = {
+        batch_id = self.current_batch_id + 1 if batch_id is None else batch_id
+        delta = StateDelta(batch_id, 0, balance_changes, list(intent_completions),
+                           solver_stake_updates, self.state_root)
+        updates = self._check(delta)
+        leaves = self._leaves()
+        for (address, asset), balance in updates.items():
+            key = json.dumps(["balance", address, asset])
+            if balance:
+                leaves[key] = str(balance)
+            else:
+                leaves.pop(key, None)
+        for solver, stake in solver_stake_updates.items():
+            key = json.dumps(["stake", solver])
+            if stake:
+                leaves[key] = str(stake)
+            else:
+                leaves.pop(key, None)
+        for intent_hash in intent_completions:
+            leaves[json.dumps(["done", intent_hash])] = "1"
+        leaves[json.dumps(["meta", "last_batch"])] = str(batch_id)
+        return merkle_root(leaves)
+
+    def prove_balance(self, address: str, asset: str) -> Optional[MerkleProof]:
+        """Merkle inclusion proof of a (non-zero) balance against the current root."""
+        return build_proof(self._leaves(), json.dumps(["balance", address, asset]))
+
+    @staticmethod
+    def verify_balance_proof(root: bytes, address: str, asset: str, amount: int,
+                             proof: MerkleProof) -> bool:
+        """Verify a balance proof against a trusted ``root``."""
+        return (proof.key == json.dumps(["balance", address, asset])
+                and proof.value == str(amount)
+                and verify_proof(root, proof))
+
+    def verify_state_integrity(self, claimed_root: bytes) -> bool:
+        """True iff ``claimed_root`` matches the locally computed root."""
+        return self.compute_state_root() == claimed_root
+
+    # ------------------------------------------------------------- snapshots
+
+    def create_snapshot(self, batch_id: int, timestamp_ms: int = 0) -> CompressedSnapshot:
+        """Compress the full state for fast sync (verified against the root on load)."""
+        raw = _canonical({
             'balances': self.balances,
-            'nonces': self.nonces,
             'solver_stakes': self.solver_stakes,
-            'completed_intents': list(self.completed_intents)
-        }
-        serialized = json.dumps(state_data, sort_keys=True).encode()
-        
-        # Compress using delta encoding from previous snapshot
-        if len(self.snapshots) > 0:
-            prev_snapshot = list(self.snapshots.values())[-1]
-            # XOR delta for compression
-            prev_data = self._decompress_snapshot_data(prev_snapshot)
-            delta_data = bytes(a ^ b for a, b in zip(serialized, prev_data))
-        else:
-            delta_data = serialized
-        
-        # Apply general compression (in production would use zlib/brotli)
-        compressed = self._compress_bytes(delta_data)
-        
-        # Generate Merkle proofs for key state elements
-        merkle_proofs = self._generate_merkle_proofs()
-        
+            'completed_intents': sorted(self.completed_intents),
+            'current_batch_id': self.current_batch_id,
+        })
         snapshot = CompressedSnapshot(
             height=batch_id,
-            timestamp=time.time(),
+            timestamp_ms=timestamp_ms,
             state_root=self.state_root,
-            compressed_data=compressed,
-            merkle_proofs=merkle_proofs
+            compressed_data=zlib.compress(raw, 9),
         )
-        
-        # Store snapshot (keep last 10)
         self.snapshots[batch_id] = snapshot
-        while len(self.snapshots) > 10:
+        while len(self.snapshots) > MAX_SNAPSHOTS:
             self.snapshots.popitem(last=False)
-        
         return snapshot
-    
+
+    def _load_snapshot(self, snapshot: CompressedSnapshot):
+        data = json.loads(zlib.decompress(snapshot.compressed_data).decode())
+        self.balances = data['balances']
+        self.solver_stakes = data['solver_stakes']
+        self.completed_intents = set(data['completed_intents'])
+        self.current_batch_id = data['current_batch_id']
+        self.state_root = self.compute_state_root()
+        if self.state_root != snapshot.state_root:
+            raise ValueError("snapshot does not match its state root")
+
+    # ---------------------------------------------------------- reconstruction
+
     def reconstruct_state(self, target_batch_id: int) -> bool:
         """
-        Reconstruct state to a specific batch ID.
-        
-        Uses nearest snapshot + replay of deltas.
-        Fully deterministic - always produces identical state.
+        Rebuild state as of ``target_batch_id`` from the nearest snapshot plus event
+        replay, verifying every replayed delta against its recorded root.
+
+        Returns True and adopts the rebuilt state on success; returns False and
+        leaves the current state untouched if the target is unknown or the log
+        fails verification. The log is kept in full, so a rewound manager can be
+        reconstructed forward again (``apply_batch`` is refused while it is behind).
         """
-        # Find nearest snapshot before target
-        snapshot_batch_id = 0
-        snapshot = None
-        
-        for batch_id, snap in sorted(self.snapshots.items()):
-            if batch_id <= target_batch_id:
-                snapshot_batch_id = batch_id
-                snapshot = snap
+        logged = dict(self.event_log)
+        if target_batch_id not in logged:
+            return False
+        expected_root = StateDelta.deserialize(logged[target_batch_id]).new_state_root
+
+        fresh = DeterministicStateManager(self.snapshot_interval, self.enforce_solvency)
+        start = -1
+        usable = [h for h in self.snapshots if h <= target_batch_id]
+        if usable:
+            height = max(usable)
+            try:
+                fresh._load_snapshot(self.snapshots[height])
+            except (ValueError, KeyError, zlib.error):
+                fresh = DeterministicStateManager(self.snapshot_interval, self.enforce_solvency)
             else:
-                break
-        
-        # Reset state
-        self._reset_state()
-        
-        # Load from snapshot if available
-        if snapshot:
-            self._load_snapshot(snapshot)
-            start_batch = snapshot_batch_id
-        else:
-            start_batch = 0
-        
-        # Replay events from snapshot to target
-        for event_batch_id, event_data in self.event_log:
-            if start_batch < event_batch_id <= target_batch_id:
-                delta = StateDelta.deserialize(event_data)
-                self._apply_delta_without_root_update(delta)
-        
-        # Verify state root matches
-        computed_root = self.compute_state_root()
-        
-        if target_batch_id == self.current_batch_id:
-            return computed_root == self.state_root
-        
+                start = height
+
+        for batch_id, data in self.event_log:
+            if start < batch_id <= target_batch_id:
+                delta = StateDelta.deserialize(data)
+                if delta.previous_state_root != fresh.state_root:
+                    return False
+                try:
+                    fresh._commit(delta)
+                except ValueError:
+                    return False
+                if fresh.state_root != delta.new_state_root:
+                    return False
+
+        if fresh.state_root != expected_root:
+            return False
+        self.balances = fresh.balances
+        self.solver_stakes = fresh.solver_stakes
+        self.completed_intents = fresh.completed_intents
+        self.current_batch_id = fresh.current_batch_id
+        self.state_root = fresh.state_root
         return True
-    
-    def verify_state_integrity(self, claimed_root: bytes) -> bool:
-        """Verify that claimed state root matches local computation."""
-        computed_root = self.compute_state_root()
-        return computed_root == claimed_root
-    
+
+    # ------------------------------------------------------------------ queries
+
     def get_balance(self, address: str, asset: str) -> int:
-        """Get balance for an address and asset."""
         return self.balances.get(address, {}).get(asset, 0)
-    
-    def get_nonce(self, address: str) -> int:
-        """Get current nonce for an address."""
-        return self.nonces.get(address, 0)
-    
-    def _reset_state(self):
-        """Reset all state to empty."""
-        self.balances = {}
-        self.nonces = {}
-        self.solver_stakes = {}
-        self.completed_intents = set()
-        self.state_root = b''
-    
-    def _load_snapshot(self, snapshot: CompressedSnapshot):
-        """Load state from snapshot."""
-        data = self._decompress_snapshot_data(snapshot)
-        state_data = json.loads(data.decode())
-        
-        self.balances = state_data.get('balances', {})
-        self.nonces = state_data.get('nonces', {})
-        self.solver_stakes = state_data.get('solver_stakes', {})
-        self.completed_intents = set(state_data.get('completed_intents', []))
-        self.state_root = snapshot.state_root
-        self.current_batch_id = snapshot.height
-    
-    def _decompress_snapshot_data(self, snapshot: CompressedSnapshot) -> bytes:
-        """Decompress snapshot data."""
-        # In production would use proper decompression
-        return snapshot.compressed_data
-    
-    def _compress_bytes(self, data: bytes) -> bytes:
-        """Compress bytes (placeholder for actual compression)."""
-        # In production would use zlib or brotli
-        return data
-    
-    def _generate_merkle_proofs(self) -> Dict[str, bytes]:
-        """Generate Merkle proofs for key state elements."""
-        # Simplified - in production would generate actual Merkle proofs
-        proofs = {}
-        for address in list(self.balances.keys())[:10]:  # Limit for efficiency
-            key = f"balance:{address}"
-            proofs[key] = hashlib.sha256(key.encode()).digest()
-        return proofs
-    
-    def _apply_delta_without_root_update(self, delta: StateDelta):
-        """Apply delta without recomputing state root."""
-        for address, changes in delta.balance_changes.items():
-            if address not in self.balances:
-                self.balances[address] = {}
-            for asset, change in changes.items():
-                current = self.balances[address].get(asset, 0)
-                self.balances[address][asset] = current + change
-        
-        for intent_id in delta.intent_completions:
-            self.completed_intents.add(intent_id)
-        
-        for solver, stake in delta.solver_stake_updates.items():
-            self.solver_stakes[solver] = stake
+
+    def is_completed(self, intent_hash: str) -> bool:
+        return intent_hash in self.completed_intents
